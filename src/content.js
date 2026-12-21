@@ -1,6 +1,6 @@
 const PANEL_ID = "tycg-accessibility-panel";
 const STATUS_ID = "tycg-accessibility-status";
-const EXTENSION_VERSION = "0.10.38";
+const EXTENSION_VERSION = "0.10.39";
 const DEFAULT_PROPOSAL_PHRASES = ['校內公告後文存。','公告周知後文存。','轉知所屬教師參酌辦理。','請相關處室依權責辦理。','依來文說明辦理。','擬予備查。','陳核後文存。'];
 let selectedDirectoryHandle = null;
 let selectedNativeFolder = "";
