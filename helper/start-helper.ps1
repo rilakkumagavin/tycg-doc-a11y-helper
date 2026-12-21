@@ -426,6 +426,67 @@ while ($listener.IsListening) {
         $bytes = [System.IO.File]::ReadAllBytes($target)
         Send-Json $context @{ ok = $true; name = $safeName; base64 = [System.Convert]::ToBase64String($bytes); size = $bytes.Length }
       }
+      "/merge-pdfs" {
+        $data = Read-BodyJson $context.Request
+        $targetFolder = [string]$data.targetFolder
+        $outputFilename = Safe-FileName ([string]$data.outputFilename)
+        if (!$targetFolder -or !(Test-Path -LiteralPath $targetFolder -PathType Container)) {
+          New-Item -ItemType Directory -Path $targetFolder -Force | Out-Null
+        }
+        $folderFull = [IO.Path]::GetFullPath($targetFolder)
+        $tempFiles = @()
+        $inputPaths = @()
+        try {
+          if ($data.inputNames) {
+            foreach ($name in $data.inputNames) {
+              $safe = Safe-FileName ([string]$name)
+              $candidate = [IO.Path]::GetFullPath((Join-Path $folderFull $safe))
+              if ($candidate.StartsWith($folderFull, [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+                $inputPaths += $candidate
+              }
+            }
+          }
+          if ($inputPaths.Count -eq 0) {
+            $originals = @(Get-ChildItem -LiteralPath $folderFull -File -Filter '*本文原檔*.pdf' -ErrorAction SilentlyContinue | Sort-Object Name)
+            foreach ($f in $originals) { $inputPaths += $f.FullName }
+          }
+          if ($data.extraBase64) {
+            foreach ($b64 in @($data.extraBase64)) {
+              if ([string]::IsNullOrWhiteSpace([string]$b64)) { continue }
+              $tmp = Join-Path $folderFull ("_tmp_merge_" + [guid]::NewGuid().ToString('N') + ".pdf")
+              [System.IO.File]::WriteAllBytes($tmp, [System.Convert]::FromBase64String([string]$b64))
+              $tempFiles += $tmp
+              $inputPaths += $tmp
+            }
+          }
+          if ($inputPaths.Count -lt 2) {
+            Send-Json $context @{ ok = $false; error = "缺少本文或批核紀錄 PDF，無法合併。" }
+            continue
+          }
+          $outDir = if ($data.outputFolder) { [string]$data.outputFolder } else { $folderFull }
+          if (!(Test-Path -LiteralPath $outDir -PathType Container)) {
+            New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+          }
+          $outPath = Join-Path ([IO.Path]::GetFullPath($outDir)) $outputFilename
+          $python = Join-Path (Split-Path $PSScriptRoot -Parent) 'runtime\python.exe'
+          $script = Join-Path $PSScriptRoot "merge-pdfs.py"
+          $argsList = @($script, $outPath) + $inputPaths
+          $rawOut = & $python @argsList 2>&1 | Out-String
+          $res = $null
+          try { $res = $rawOut.Trim() | ConvertFrom-Json } catch {}
+          if ($LASTEXITCODE -ne 0 -or !$res -or !$res.ok) {
+            $errMsg = if ($res -and $res.error) { $res.error } else { $rawOut.Trim() }
+            Send-Json $context @{ ok = $false; error = ("PDF 合併失敗：" + $errMsg) }
+            continue
+          }
+          Write-HelperLog ("merge-pdfs {0} ({1} pages)" -f $outPath, $res.pages)
+          Send-Json $context @{ ok = $true; path = $outPath; pages = $res.pages }
+        } finally {
+          foreach ($tmp in $tempFiles) {
+            Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+          }
+        }
+      }
       default {
         Send-Json $context @{ ok = $false; error = "Unknown route" }
       }

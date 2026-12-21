@@ -15,7 +15,8 @@ const panelIcons = {
   website: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M6 6.5h.1m3 0h.1"/>',
   calendar: '<rect x="3" y="6" width="18" height="15" rx="2"/><path d="M8 3v6m8-6v6M3 11h18M8 15h.1m4 0h.1m4 0h.1M8 18h.1m4 0h.1"/>',
   html: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-15-4 18"/>',
-  monica: '<rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M2 12v4m20-4v4M8 13h.1m8 0h.1m-7 4h6"/>'
+  monica: '<rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M2 12v4m20-4v4M8 13h.1m8 0h.1m-7 4h6"/>',
+  merge: '<path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3m8-18h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3M12 7v10m-3-3 3 3 3-3"/>'
 };
 
 function panelIcon(name) {
@@ -74,6 +75,7 @@ function init() {
     </details>
     <div id="${STATUS_ID}" aria-live="polite"></div>
     <div class="tycg-a11y-row tycg-a11y-extra-actions">
+      <button type="button" id="tycg-a11y-leave-pdf">${panelIcon('merge')}<span>公假合併 PDF</span></button>
       <button type="button" id="tycg-a11y-copy">${panelIcon('html')}<span>產生公告 HTML</span></button>
       <button type="button" id="tycg-a11y-monica">${panelIcon('monica')}<span>開 Monica 處理</span></button>
     </div>
@@ -88,13 +90,14 @@ function init() {
   document.documentElement.append(panel);
   const optionalButtons = {
     schoolSite: panel.querySelector('#tycg-a11y-announcement'),
+    leavePdf: panel.querySelector('#tycg-a11y-leave-pdf'),
     html: panel.querySelector('#tycg-a11y-copy'),
     monica: panel.querySelector('#tycg-a11y-monica')
   };
   const extraActions = panel.querySelector('.tycg-a11y-extra-actions');
   function setPanelVisibility(visible = {}) {
     for (const [key, button] of Object.entries(optionalButtons)) button.hidden = visible?.[key] === false;
-    extraActions.hidden = optionalButtons.html.hidden && optionalButtons.monica.hidden;
+    extraActions.hidden = optionalButtons.leavePdf.hidden && optionalButtons.html.hidden && optionalButtons.monica.hidden;
   }
   chrome.storage.sync?.get({ panelVisibility: {} })
     .then(options => setPanelVisibility(options.panelVisibility)).catch(() => {});
@@ -133,6 +136,7 @@ function init() {
     link.textContent = `有新版 v${result.latest}，前往下載`;
     notice.hidden = false;
   }).catch(() => {});
+  document.getElementById('tycg-a11y-leave-pdf').addEventListener('click', mergeLeaveDocumentPdf);
   document.getElementById('tycg-a11y-announcement').addEventListener('click', () => {
     try {
       const data = collectDocumentData();
@@ -722,6 +726,366 @@ async function openMonicaChatWithDocument() {
 
 function buildMonicaPrompt(data) {
   return getPublicationText(data);
+}
+
+function findVisibleElementsByExactText(pattern) {
+  return getSearchDocuments().flatMap(doc => {
+    const nodes = [...doc.querySelectorAll('a, button, span, td, div, li')];
+    return nodes.filter(el => {
+      if (el.closest(`#${PANEL_ID}`)) return false;
+      const text = normalizeText(el.innerText || el.textContent || '');
+      if (!pattern.test(text)) return false;
+      if ([...el.children].some(ch => pattern.test(normalizeText(ch.innerText || ch.textContent || '')))) return false;
+      const rect = el.getBoundingClientRect?.();
+      return !rect || (rect.width > 0 && rect.height > 0);
+    });
+  });
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+async function fetchPdfBase64FromUrl(rawUrl, baseHref, depth = 0) {
+  if (!rawUrl || depth > 2 || rawUrl === 'about:blank' || rawUrl.startsWith('chrome-extension://') || rawUrl.startsWith('javascript:')) return '';
+  let absUrl;
+  try { absUrl = new URL(rawUrl, baseHref).href; } catch { return ''; }
+  // If URL is a PDF.js viewer like viewer.html?file=..., unwrap the file parameter first
+  try {
+    const parsed = new URL(absUrl);
+    const fileParam = parsed.searchParams.get('file') || parsed.searchParams.get('url') || parsed.searchParams.get('pdf');
+    if (fileParam && fileParam !== rawUrl) {
+      const inner = await fetchPdfBase64FromUrl(fileParam, absUrl, depth + 1);
+      if (inner) return inner;
+    }
+  } catch {}
+  try {
+    const res = await fetch(absUrl, { credentials: 'include' });
+    if (!res.ok) return '';
+    const buf = await res.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    const head = String.fromCharCode(...bytes.slice(0, 8));
+    if (head.trimStart().startsWith('%PDF-')) return bytesToBase64(bytes);
+    // Wrapper HTML page pointing to an embedded PDF
+    const ctype = (res.headers.get('content-type') || '').toLowerCase();
+    if (depth < 2 && (ctype.includes('html') || head.trimStart().startsWith('<'))) {
+      const html = new TextDecoder('utf-8', { fatal: false }).decode(bytes.subarray(0, Math.min(bytes.length, 200000)));
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const nested = [...doc.querySelectorAll('iframe[src], embed[src], object[data]')];
+      for (const el of nested) {
+        const subSrc = el.getAttribute('src') || el.getAttribute('data') || '';
+        const found = await fetchPdfBase64FromUrl(subSrc, absUrl, depth + 1);
+        if (found) return found;
+      }
+      const matchUrl = html.match(/['"]([^'"]+\.(?:pdf|ashx)[^'"]*)['"]/i);
+      if (matchUrl) {
+        const found = await fetchPdfBase64FromUrl(matchUrl[1], absUrl, depth + 1);
+        if (found) return found;
+      }
+    }
+  } catch {}
+  return '';
+}
+
+function collectPrintPreviewMediaUrls() {
+  const urls = [];
+  const seen = new Set();
+  const add = (src, base) => {
+    if (!src || src === 'about:blank' || src.startsWith('chrome-extension://')) return;
+    try {
+      const abs = new URL(src, base).href;
+      if (!seen.has(abs)) { seen.add(abs); urls.push({ src: abs, base }); }
+    } catch {}
+  };
+  for (const doc of getSearchDocuments()) {
+    // Prioritize elements inside any container that has a '列印預覽' header
+    const headers = [...doc.querySelectorAll('*')].filter(el => normalizeText(el.textContent || '') === '列印預覽');
+    for (const h of headers) {
+      let container = h.parentElement;
+      for (let up = 0; up < 4 && container; up++) {
+        const media = [...container.querySelectorAll('iframe[src], embed[src], object[data]')];
+        if (media.length) {
+          for (const el of media) {
+            add(el.getAttribute('src') || el.getAttribute('data'), doc.baseURI);
+            try {
+              const subDoc = el.contentDocument;
+              if (subDoc) {
+                for (const subEl of subDoc.querySelectorAll('iframe[src], embed[src], object[data]')) {
+                  add(subEl.getAttribute('src') || subEl.getAttribute('data'), subDoc.baseURI);
+                }
+              }
+            } catch {}
+          }
+          break;
+        }
+        container = container.parentElement;
+      }
+    }
+    // Fallback: any PDF/print embed/iframe in the document
+    for (const el of doc.querySelectorAll('embed[type*="pdf"], embed[src], object[type*="pdf"], iframe[src]')) {
+      const src = el.getAttribute('src') || el.getAttribute('data') || '';
+      if (el.tagName === 'EMBED' || el.tagName === 'OBJECT' || /pdf|print|preview|report|ashx|file|blob:/i.test(src)) {
+        add(src, doc.baseURI);
+      }
+    }
+  }
+  return urls;
+}
+
+async function tryFetchOpenPreviewPdf() {
+  const candidates = collectPrintPreviewMediaUrls();
+  for (const item of candidates) {
+    const b64 = await fetchPdfBase64FromUrl(item.src, item.base, 0);
+    if (b64) return b64;
+  }
+  return '';
+}
+
+function triggerFullClick(el) {
+  if (!el) return;
+  for (const type of ['mousedown', 'mouseup', 'click']) {
+    try { el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: el.ownerDocument?.defaultView || window })); } catch {}
+  }
+  try { el.click(); } catch {}
+}
+
+function closePrintPreviewDialog() {
+  let closed = false;
+  for (const doc of getSearchDocuments()) {
+    const titles = [...doc.querySelectorAll('*')].filter(el => {
+      if (el.closest(`#${PANEL_ID}`)) return false;
+      const t = normalizeText(el.textContent || '');
+      return t === '列印預覽' && ![...el.children].some(ch => normalizeText(ch.textContent || '') === '列印預覽');
+    });
+    for (const titleEl of titles) {
+      const titleRect = titleEl.getBoundingClientRect?.();
+      let bar = titleEl.parentElement;
+      for (let up = 0; up < 5 && bar; up++) {
+        const directClose = bar.querySelector('.dhxwin_button_close, .panel-tool-close, .rwCloseButton, .k-i-close, .ui-dialog-titlebar-close, [aria-label="Close"], [title*="關閉"], [title*="Close" i], [class*="close" i]');
+        if (directClose) {
+          triggerFullClick(directClose.closest('a, button, div, span') || directClose);
+          closed = true;
+          break;
+        }
+        if (titleRect && titleRect.height > 0) {
+          const candidates = [...bar.querySelectorAll('div, a, button, span, img')]
+            .filter(el => el !== titleEl && !el.contains(titleEl))
+            .filter(el => {
+              const r = el.getBoundingClientRect?.();
+              return r && r.width >= 8 && r.width <= 48 && r.height >= 8 && r.height <= 48
+                && r.left > titleRect.right && Math.abs(r.top - titleRect.top) < 36;
+            })
+            .sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right);
+          if (candidates.length) {
+            triggerFullClick(candidates[0]);
+            closed = true;
+            break;
+          }
+        }
+        bar = bar.parentElement;
+      }
+    }
+  }
+  return closed;
+}
+
+async function captureApprovalRecordPdf() {
+  const alreadyOpen = await tryFetchOpenPreviewPdf();
+  if (alreadyOpen) {
+    closePrintPreviewDialog();
+    return alreadyOpen;
+  }
+
+  const armed = await sendMessage({ type: 'ARM_TAB_PDF_CAPTURE' });
+  try {
+    let recordItems = findVisibleElementsByExactText(/^批核紀錄$/);
+    if (!recordItems.length) {
+      const printTriggers = findVisibleElementsByExactText(/^列印$/);
+      if (!printTriggers.length) {
+        throw new Error('找不到「列印」選單，請先開啟含便簽與批核紀錄的公文頁，或先手動開啟「列印 → 批核紀錄」後再按一次。');
+      }
+      // Prefer clicking only the dropdown arrow sibling first so clicking the main 列印 button doesn't open an extra preview window.
+      for (const btn of printTriggers) {
+        const sibling = btn.nextElementSibling || btn.parentElement?.nextElementSibling;
+        if (sibling && /button|td|div|span|a/i.test(sibling.tagName)) {
+          try { sibling.click(); } catch {}
+        } else {
+          try { btn.click(); } catch {}
+        }
+      }
+      for (let i = 0; i < 6; i++) {
+        await wait(120);
+        recordItems = findVisibleElementsByExactText(/^批核紀錄$/);
+        if (recordItems.length) break;
+      }
+      if (!recordItems.length) {
+        for (const btn of printTriggers) { try { btn.click(); } catch {} }
+        for (let i = 0; i < 6; i++) {
+          await wait(120);
+          recordItems = findVisibleElementsByExactText(/^批核紀錄$/);
+          if (recordItems.length) break;
+        }
+      }
+    }
+    if (!recordItems.length) {
+      throw new Error('已點擊列印但找不到「批核紀錄」選項，請先手動點開「列印 → 批核紀錄」後再按一次。');
+    }
+    recordItems[0].click();
+
+    // Race debugger network capture AND DOM/iframe URL fetch in parallel so we never stall 12s!
+    let finished = false;
+    const domPoll = (async () => {
+      for (let i = 0; i < 20 && !finished; i++) {
+        await wait(350);
+        if (finished) return '';
+        const fetched = await tryFetchOpenPreviewPdf();
+        if (fetched) return fetched;
+      }
+      return '';
+    })();
+    const dbgWait = armed?.ok
+      ? sendMessage({ type: 'WAIT_TAB_PDF_CAPTURE', timeoutMs: 8000 }).then(r => (r?.ok && r.base64 ? r.base64 : ''))
+      : Promise.resolve('');
+
+    const winner = await new Promise(resolve => {
+      let pending = 2;
+      const done = val => {
+        if (finished) return;
+        if (val) { finished = true; resolve(val); return; }
+        if (--pending === 0) resolve('');
+      };
+      domPoll.then(done, () => done(''));
+      dbgWait.then(done, () => done(''));
+    });
+
+    if (winner) {
+      closePrintPreviewDialog();
+      return winner;
+    }
+    const foundUrls = collectPrintPreviewMediaUrls().map(u => u.src).slice(0, 3).join(', ');
+    throw new Error(`無法自動擷取批核紀錄 PDF${foundUrls ? `（偵測到預覽來源：${foundUrls}）` : '（未偵測到預覽 PDF 來源）'}。`);
+  } finally {
+    await sendMessage({ type: 'DISARM_TAB_PDF_CAPTURE' }).catch(() => {});
+  }
+}
+
+const NON_PERSON_WORDS = /^(?:參加人員|相關人員|所屬人員|出席人員|承辦人員|研習人員|工作人員|貴校教師|本校教師|與會人員|各校教師|教師|人員|學生|同仁|代表|校長|主任|組長|老師|本案|貴校|本校)$/;
+
+function cleanUnitName(raw) {
+  let u = String(raw || '').replace(/\s+/g, '').replace(/(?:函|書函|開會通知單|會勘通知單)$/, '');
+  u = u.replace(/高級中等學校$/, '高中').replace(/國民小學$/, '國小').replace(/國民中學$/, '國中');
+  u = u.replace(/^(?:桃園市立|桃園市(?=.{2,}(?:高中|高職|國中|國小|中心)))/, '');
+  return u.slice(0, 16);
+}
+
+function extractLeavePdfMetadata(data) {
+  const fullText = [data?.subject || '', data?.text || ''].join('\n');
+  const names = [];
+  const addName = raw => {
+    const cleaned = String(raw || '').replace(/\s+/g, '')
+      .replace(/(?:老師|主任|組長|校長|先生|小姐|教授|醫師|幹事|護理師|營養師|等人|等)$/g, '')
+      .replace(/^(?:貴校|本校)/, '');
+    if (/^[\u4e00-\u9fff]{2,4}$/.test(cleaned) && !NON_PERSON_WORDS.test(cleaned) && !names.includes(cleaned)) {
+      names.push(cleaned);
+    }
+  };
+  for (const m of fullText.matchAll(/(?:講師|主講人|講座|評審|委員|出席人員|參加人員|受邀人員)\s*[：:]\s*([^\n。；]+)/g)) {
+    for (const part of m[1].split(/[、，,／/與及和\s]+/)) addName(part);
+  }
+  for (const m of fullText.matchAll(/(?:敬邀|聘請|邀請|敦聘|核予|准予|指派)\s*(?:貴校|本校)?\s*([\u4e00-\u9fff]{2,4})(?:老師|主任|組長|校長|先生|小姐|教授|擔任|出席|參加|公假|公差假)/g)) {
+    addName(m[1]);
+  }
+  for (const m of fullText.matchAll(/(?:貴校|本校)([\u4e00-\u9fff]{2,4})(?:老師|主任|組長|校長)/g)) {
+    addName(m[1]);
+  }
+  const namePart = names.length === 0 ? ''
+    : names.length === 1 ? names[0]
+    : names.length === 2 ? `${names[0]}_${names[1]}`
+    : `${names[0]}等${names.length}人`;
+
+  // Extract event date (skip 發文日期 lines)
+  const bodyWithoutIssueDate = fullText.replace(/發文日期\s*[：:][^\n]*/g, '');
+  let datePart = '';
+  const dateMatch = bodyWithoutIssueDate.match(/(1\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
+  if (dateMatch) {
+    datePart = `${dateMatch[1]}${dateMatch[2].padStart(2, '0')}${dateMatch[3].padStart(2, '0')}`;
+  }
+
+  // Extract host/issuing unit
+  let unitPart = '';
+  const unitFromHeader = fullText.match(/(?:^|\n)\s*([^\n：:，。；]{3,28}?)\s+(?:函|書函|開會通知單)(?:\s|$)/);
+  if (unitFromHeader) unitPart = cleanUnitName(unitFromHeader[1]);
+  if (!unitPart) {
+    const unitFromAction = fullText.match(/([^\n：:，。；、\s]{2,16}(?:高級中等學校|高中|高職|國中|國小|大學|教育局|市政府|基金會|中心|協會))於\s*1\d{2}\s*年/);
+    if (unitFromAction) unitPart = cleanUnitName(unitFromAction[1]);
+  }
+  if (!unitPart) {
+    const unitFromContact = fullText.match(/洽\s*([^\n：:，。；、\s]{2,16}(?:高級中等學校|高中|高職|國中|國小|大學|教育局|中心))/);
+    if (unitFromContact) unitPart = cleanUnitName(unitFromContact[1]);
+  }
+  return { names, namePart, datePart, unitPart };
+}
+
+function buildLeavePdfFilename(data) {
+  const meta = extractLeavePdfMetadata(data);
+  const parts = [meta.namePart, meta.datePart, meta.unitPart].filter(Boolean);
+  if (parts.length) {
+    return `${sanitizeFilename(parts.join('_'))}_公假.pdf`;
+  }
+  return `${sanitizeFilename(data?.documentNo || '公文')}_本文與批核紀錄_公假.pdf`;
+}
+
+async function mergeLeaveDocumentPdf() {
+  if (attachmentDownloadRunning) return;
+  attachmentDownloadRunning = true;
+  const controls = [...document.querySelectorAll(`#${PANEL_ID} button, #${PANEL_ID} input`)];
+  controls.forEach(c => { c.disabled = true; });
+  try {
+    await rootFolderReady;
+    if (!selectedNativeFolder) {
+      await chooseSaveDirectory();
+      if (!selectedNativeFolder) {
+        throw new Error('自動合併 PDF 需要使用本機助手（請確認已啟動本機助手並設定存檔資料夾）。');
+      }
+    }
+    const helperReady = await sendMessage({ type: 'HELPER_PING' });
+    if (!helperReady?.ok) {
+      throw new Error('自動合併 PDF 需要本機助手連線，請先啟動「公文助手 → 啟動助手」後重試。');
+    }
+    const context = await prepareArchiveContext();
+    setStatus('步驟 1/3：正在下載來文本文 PDF…');
+    const original = await saveOriginalDocument(context);
+    if (!original || original.successCount < 1) {
+      throw new Error('找不到或無法下載來文「本文 PDF」，請確認文稿總管已有本文.pdf。');
+    }
+    setStatus('步驟 2/3：正在開啟並擷取「批核紀錄」PDF…');
+    const approvalBase64 = await captureApprovalRecordPdf();
+    setStatus('步驟 3/3：正在合併本文與批核紀錄為單一 PDF…');
+    const outName = buildLeavePdfFilename(context.documentData);
+    const merged = await sendMessage({
+      type: 'HELPER_MERGE_PDFS',
+      payload: {
+        targetFolder: context.nativeFolder,
+        outputFilename: outName,
+        extraBase64: [approvalBase64]
+      }
+    });
+    if (!merged?.ok) throw new Error(merged?.error || 'PDF 合併失敗');
+    for (let pass = 0; pass < 3; pass++) {
+      if (!closePrintPreviewDialog()) break;
+      await wait(150);
+    }
+    setStatus(`公假 PDF 合併完成（共 ${merged.pages} 頁）！\n檔名：${outName}\n位置：${merged.path}`);
+  } catch (error) {
+    setStatus(`公假合併 PDF 失敗：${error.message}`);
+  } finally {
+    attachmentDownloadRunning = false;
+    controls.forEach(c => { c.disabled = false; });
+  }
 }
 
 async function downloadAttachments() {

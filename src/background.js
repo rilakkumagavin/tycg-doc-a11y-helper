@@ -11,6 +11,7 @@ const MONICA_CHAT_URL = "https://monica.im/home/chat/XOOPS%E6%96%87%E7%AB%A0%E7%
 let pendingDownloadNames = [];
 let pendingViewerDownloads = [];
 const viewerCaptures = new Map();
+const pdfArmCaptures = new Map();
 const moveAfterDownloads = new Map();
 const archivedDownloadJobs = new Set();
 const cleanupInProgress = new Set();
@@ -117,6 +118,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === "HELPER_MERGE_PDFS") {
+    helperMergePdfs(message.payload).then(sendResponse);
+    return true;
+  }
+
+  if (message?.type === "ARM_TAB_PDF_CAPTURE") {
+    armTabPdfCapture(sender?.tab?.id).then(sendResponse);
+    return true;
+  }
+
+  if (message?.type === "WAIT_TAB_PDF_CAPTURE") {
+    waitTabPdfCapture(sender?.tab?.id, message.timeoutMs).then(sendResponse);
+    return true;
+  }
+
+  if (message?.type === "DISARM_TAB_PDF_CAPTURE") {
+    disarmTabPdfCapture(sender?.tab?.id).then(sendResponse);
+    return true;
+  }
+
   if (message?.type === "OPEN_MONICA_CHAT") {
     openMonicaChat(message.payload, sender).then(sendResponse);
     return true;
@@ -198,9 +219,18 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
         isLikelyFileResponse(params.response, capture.queuedDownload)) {
       capture.responses.set(params.requestId, params.response);
     }
+    const armed = pdfArmCaptures.get(source.tabId);
+    if (armed && params.response.status === 200) {
+      const mime = String(params.response.mimeType || "").toLowerCase();
+      const url = String(params.response.url || "").toLowerCase();
+      if (mime.includes("pdf") || mime.includes("octet-stream") || /pdf|print|ashx|report/i.test(url)) {
+        armed.responses.set(params.requestId, params.response);
+      }
+    }
   }
   if (method === "Network.loadingFinished") {
     handleDebugResponse(source.tabId, params);
+    handleArmedPdfResponse(source.tabId, params);
   }
 });
 
@@ -608,6 +638,78 @@ async function cleanupArchivedDownloads() {
       }
     } catch (error) { console.warn("Duplicate cleanup skipped:", error.message); }
   }
+}
+
+async function helperMergePdfs(payload) {
+  const options = await chrome.storage.sync.get(DEFAULT_OPTIONS);
+  try {
+    const response = await fetch(`${options.helperUrl}/merge-pdfs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(30000)
+    });
+    const data = await response.json();
+    return data?.ok ? data : { ok: false, error: data?.error || "PDF 合併失敗" };
+  } catch (error) {
+    return { ok: false, error: `本機助手未連線或合併失敗：${error.message}` };
+  }
+}
+
+async function armTabPdfCapture(tabId) {
+  if (!tabId) return { ok: false, error: "找不到公文分頁" };
+  await disarmTabPdfCapture(tabId);
+  try {
+    await chrome.debugger.attach({ tabId }, "1.3");
+    await chrome.debugger.sendCommand({ tabId }, "Network.enable");
+    let resolvePdf = null;
+    const promise = new Promise(resolve => { resolvePdf = resolve; });
+    pdfArmCaptures.set(tabId, { responses: new Map(), promise, resolve: resolvePdf, result: null });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+async function handleArmedPdfResponse(tabId, params) {
+  const armed = pdfArmCaptures.get(tabId);
+  if (!armed || armed.result) return;
+  const response = armed.responses.get(params.requestId);
+  if (!response) return;
+  armed.responses.delete(params.requestId);
+  try {
+    const body = await chrome.debugger.sendCommand({ tabId }, "Network.getResponseBody", { requestId: params.requestId });
+    if (!body?.body) return;
+    const base64 = body.base64Encoded ? body.body : btoa(unescape(encodeURIComponent(body.body)));
+    const head = atob(base64.slice(0, 16));
+    if (!head.trimStart().startsWith("%PDF-")) return;
+    armed.result = { ok: true, base64, url: response.url };
+    armed.resolve(armed.result);
+  } catch {}
+}
+
+async function waitTabPdfCapture(tabId, timeoutMs = 12000) {
+  const armed = pdfArmCaptures.get(tabId);
+  if (!armed) return { ok: false, error: "尚未啟動批核紀錄擷取" };
+  try {
+    if (armed.result) return armed.result;
+    const result = await Promise.race([
+      armed.promise,
+      new Promise(resolve => setTimeout(() => resolve({ ok: false, error: "等待批核紀錄 PDF 逾時" }), timeoutMs))
+    ]);
+    return result;
+  } finally {
+    await disarmTabPdfCapture(tabId);
+  }
+}
+
+async function disarmTabPdfCapture(tabId) {
+  if (!tabId || !pdfArmCaptures.has(tabId)) return { ok: true };
+  const armed = pdfArmCaptures.get(tabId);
+  pdfArmCaptures.delete(tabId);
+  try { armed?.resolve?.({ ok: false, error: "已取消擷取" }); } catch {}
+  try { await chrome.debugger.detach({ tabId }); } catch {}
+  return { ok: true };
 }
 
 async function helperWriteBase64File(payload) {
