@@ -1,0 +1,31 @@
+﻿公文助手 0.9.0｜青溪國小 Qingxi Elementary School
+設計・開發：Gavin Huang
+
+適用 Windows 10/11 x64，Chrome 或 Edge。安裝及 PDF 更名可離線執行。
+一、完整解壓縮安裝包，雙擊「安裝.cmd」，不需要系統管理員。
+二、助手與元件裝入 %LOCALAPPDATA%\QingxiDocumentHelper，登入 Windows 自動啟動。
+三、首次在 chrome://extensions 或 edge://extensions 開啟開發人員模式，按「載入未封裝項目」，選擇：
+%LOCALAPPDATA%\QingxiDocumentHelper\extension
+可將上方路徑貼入檔案總管位址列，複製展開後的完整路徑。
+瀏覽器基於安全限制，此首次操作需使用者自行完成；本包不是商店簽署的擴充功能。
+四、開啟公文，選擇自己的根資料夾，再按一鍵存檔。未預設其他人的存檔路徑。
+
+啟動／修復：開始功能表 → 公文助手 → 啟動助手／修復助手。
+缺少檔案：重新解壓本包並執行修復.cmd，會補齊元件。
+更新：執行新版安裝.cmd，之後到擴充功能頁按重新載入並重新整理公文頁。
+不需要重新選擇公文資料夾，既有瀏覽器設定保留。
+若連接埠 17630 被舊版助手占用，關閉舊助手後重試，勿同時執行舊版 start-helper.ps1。
+解除：開始功能表 → 公文助手 → 解除安裝，另至瀏覽器移除外掛。
+解除只移除本工具安裝目錄及自動啟動入口，下載的公文保留。
+
+PDF 自動命名：本機讀取第一頁文字，不使用 AI、不上傳檔案。
+掃描圖片、加密 PDF 或未識別標題會保留原名；Office 可使用本文明確附件描述命名；不確定時保留原名。
+Monica 為另外的選用功能，使用時會將使用者貼上的正文提供給該服務。
+診斷日誌位於安裝目錄 helper\helper.log，可能含本機公文路徑，請勿直接公開。
+
+內含 Python 3.13.15 與 pypdf 6.18.1；授權見 runtime/LICENSE.txt 與 runtime/site-packages/pypdf-6.18.1.dist-info/licenses。
+本版本安裝包尚未數位簽章；學校管理政策如禁止開發人員模式或腳本，需由校內管理員協助部署。
+
+0.9.0 新功能：Word（doc/docx）存檔後背景產生 ODT 與 PDF；Excel（xls/xlsx）背景產生 ODS 與 PDF。原檔保留，中文名稱沿用；同名輸出加流水號。每個原檔旁的「_轉檔結果.txt」記錄完成或失敗。大檔需要等待，下載完成不表示轉檔已完成。轉檔不會自動發布校網。
+
+內含 LibreOffice 26.8.0，授權見 converter/license.txt、LICENSE.html、NOTICE；來源：https://www.libreoffice.org/download/ 。套件較大，需預留至少 2 GB 空間。無需另安裝 Microsoft Office、LibreOffice 或 AI。PDF 以標記格式輸出，但仍須核對版面、公式、替代文字與閱讀順序；不宣稱符合 PDF/UA 或 WCAG。

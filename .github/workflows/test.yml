@@ -1,0 +1,28 @@
+name: Tests
+
+on:
+  push:
+    branches: [ main, open-source ]
+  pull_request:
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: JS syntax and unit tests
+        run: |
+          node --check src/announcement.js
+          node --check src/attachment-title.js
+          node --check src/content.js
+          node --test tests/attachment-title-js.test.cjs tests/announcement-background.test.cjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python attachment title tests
+        run: |
+          pip install pypdf
+          python -m unittest tests/attachment_title_test.py -v

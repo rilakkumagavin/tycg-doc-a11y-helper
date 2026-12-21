@@ -1,0 +1,799 @@
+if (typeof importScripts === 'function') importScripts('proposal.js', 'version-check.js', 'filing-agent.js', 'archive-page.js', 'archive-batch.js');
+const DEFAULT_OPTIONS = {
+  downloadFolder: "公文無障礙",
+  htmlSuffix: "_無障礙",
+  attachmentPrefix: "附件",
+  overwriteExisting: false,
+  askWhereToSave: false,
+  helperUrl: "http://127.0.0.1:17630"
+};
+const MONICA_CHAT_URL = "https://monica.im/home/chat/XOOPS%E6%96%87%E7%AB%A0%E7%84%A1%E9%9A%9C%E7%A4%99%E8%99%95%E7%90%86/U2NdApEd";
+let pendingDownloadNames = [];
+let pendingViewerDownloads = [];
+const viewerCaptures = new Map();
+const moveAfterDownloads = new Map();
+const archivedDownloadJobs = new Set();
+const cleanupInProgress = new Set();
+
+chrome.runtime.onInstalled.addListener(async (details) => {
+  const existing = await chrome.storage.sync.get(DEFAULT_OPTIONS);
+  const options = { ...DEFAULT_OPTIONS, ...existing };
+  if (details.reason === "update") {
+    options.askWhereToSave = false;
+  }
+  await chrome.storage.sync.set(options);
+});
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === 'CHECK_QINGXI_VERSION') {
+    checkQingxiVersion().then(sendResponse);
+    return true;
+  }
+  if(message?.type==='FILL_ANNOUNCEMENT_PROPOSAL') {
+    if(!sender.tab || !/^https:\/\/(edms|odis)\.tycg\.gov\.tw\//.test(sender.url || '')) { sendResponse({ok:false,error:'請在公文編輯系統操作。'});return false; }
+    chrome.scripting.executeScript({target:{tabId:sender.tab.id,allFrames:true},world:'MAIN',func:fillAnnouncementProposal,args:[message.text]})
+      .then(results=>sendResponse(results.find(r=>r.result?.ok)?.result || results.find(r=>r.result?.error && !r.result.error.startsWith('找不到'))?.result || {ok:false,error:'請先開啟便簽擬辦編輯區。'}))
+      .catch(error=>sendResponse({ok:false,error:error.message}));
+    return true;
+  }
+  if (message?.type === 'SAVE_AND_OPEN_FILING_TRANSFER') {
+    if (!sender.tab || !/^https:\/\/(edms|odis)\.tycg\.gov\.tw\//.test(sender.url || '')) {
+      sendResponse({ok:false, error:'請在公文編輯系統操作。'});
+      return false;
+    }
+    const proposal = typeof message.proposal === 'string' && message.proposal.trim();
+    if (!proposal) {
+      sendResponse({ok:false, error:'缺少已填入的擬辦文字。'});
+      return false;
+    }
+    const run = async (action, payload) => {
+      const results = await chrome.scripting.executeScript({
+        target:{tabId:sender.tab.id, allFrames:true}, world:'MAIN',
+        func:filingPageAction, args:[action, payload]
+      });
+      const rows = results.map(item => item.result).filter(Boolean);
+      return rows.find(item => item.ok) || rows.find(item => item.error) || {ok:false};
+    };
+    saveAndOpenFilingTransfer(run, ms => new Promise(resolve => setTimeout(resolve, ms)), proposal)
+      .then(sendResponse, error => sendResponse({ok:false, error:error.message}));
+    return true;
+  }
+  if(message?.type==='ONE_CLICK_FILING_ACTION') {
+    if(!sender.tab || !/^https:\/\/(edms|odis)\.tycg\.gov\.tw\//.test(sender.url || '')) { sendResponse({ok:false,error:'請在公文編輯系統操作。'});return false; }
+    chrome.scripting.executeScript({target:{tabId:sender.tab.id,allFrames:true},world:'MAIN',func:filingPageAction,args:[message.action,message.payload||{}]})
+      .then(results=>{
+        const rows=results.map(item=>item.result).filter(Boolean);
+        const best=message.action==='inspect'
+          ? rows.find(item=>item.archiveFound) || rows.find(item=>item.memoOpen) || rows.find(item=>item.ok) 
+            : rows.find(item=>item.ok && (item.didAction || item.archiveFound || item.handled)) || rows.find(item=>item.nextPhase) || rows.find(item=>item.retry) || rows.find(item=>!item.ok) || rows.find(item=>item.ok);
+        sendResponse(best || {ok:false,error:'公文頁面框架沒有回應簽辦操作。'});
+      })
+      .catch(error=>sendResponse({ok:false,error:error.message}));
+    return true;
+  }
+  if (message?.type === 'OPEN_ANNOUNCEMENT') {
+    chrome.tabs.create({url:chrome.runtime.getURL('src/announcement.html')})
+      .then(tab => sendResponse({ok:true,tabId:tab.id}))
+      .catch(error => sendResponse({ok:false,error:error.message}));
+    return true;
+  }
+  if (message?.type === "GET_OPTIONS") {
+    chrome.storage.sync.get(DEFAULT_OPTIONS).then(sendResponse);
+    return true;
+  }
+
+  if (message?.type === 'OPEN_PANEL_OPTIONS') {
+    chrome.runtime.openOptionsPage().then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (message?.type === "DOWNLOAD_TEXT_FILE") {
+    downloadTextFile(message.payload).then(sendResponse);
+    return true;
+  }
+
+  if (message?.type === "DOWNLOAD_URL") {
+    downloadUrl(message.payload).then(sendResponse);
+    return true;
+  }
+
+  if (message?.type === "QUEUE_DOWNLOAD_FILENAMES") {
+    queueDownloadFilenames(message.payload, sender).then(sendResponse);
+    return true;
+  }
+
+  if (message?.type === "HELPER_SELECT_FOLDER") {
+    helperSelectFolder(message.ticket).then(sendResponse);
+    return true;
+  }
+
+  if (message?.type === "HELPER_WRITE_TEXT_FILE") {
+    helperWriteTextFile(message.payload).then(sendResponse);
+    return true;
+  }
+
+  if (message?.type === "HELPER_PING") {
+    helperPing().then(sendResponse);
+    return true;
+  }
+
+  if (message?.type === "OPEN_MONICA_CHAT") {
+    openMonicaChat(message.payload, sender).then(sendResponse);
+    return true;
+  }
+  if (message?.type === "MONICA_JOB" || message?.type === "MONICA_RETURN") {
+    handleMonicaMessage(message, sender).then(sendResponse).catch(error => sendResponse({ok:false,error:error.message}));
+    return true;
+  }
+
+  return false;
+});
+
+async function openMonicaChat(payload, sender) {
+  try {
+    if (!sender?.tab || !/^https:\/\/(edms|odis)\.tycg\.gov\.tw\//.test(sender.url || "")) throw new Error("公文來源不正確");
+    const tab = await chrome.tabs.create({
+      url: MONICA_CHAT_URL,
+      active: true
+    });
+    await chrome.storage.session.set({[`monicaJob:${tab.id}`]: {
+      sourceTabId:sender.tab.id, frameId:sender.frameId || 0,
+      prompt:String(payload?.prompt || ""), subject:String(payload?.subject || ""),
+      createdAt:Date.now()
+    }});
+    return { ok: true, tabId: tab.id };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+async function handleMonicaMessage(message, sender) {
+  if (!sender?.tab || new URL(sender.url).origin !== "https://monica.im") return {ok:false,error:"來源不正確"};
+  const key = `monicaJob:${sender.tab.id}`;
+  const job = (await chrome.storage.session.get(key))[key];
+  if (!job || Date.now() - job.createdAt > 7200000) return {ok:false,error:"請從公文外掛開啟 Monica"};
+  if (message.type === "MONICA_JOB") return {ok:true,prompt:job.prompt,subject:job.subject};
+  const html = String(message.html || "");
+  if (!html || html.length > 500000) return {ok:false,error:"HTML 內容為空或過大"};
+  const result = await chrome.tabs.sendMessage(job.sourceTabId, {type:"MONICA_RESULT",html}, {frameId:job.frameId});
+  if (!result?.ok) return {ok:false,error:"原公文頁面無法接收，請確認頁面仍開啟"};
+  await chrome.tabs.update(job.sourceTabId,{active:true});
+  return {ok:true};
+}
+
+chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
+  if (!pendingDownloadNames.length) return;
+
+  const next = pendingDownloadNames.shift();
+  if (next.targetFolder) {
+    moveAfterDownloads.set(downloadItem.id, next);
+  }
+  suggest({
+    filename: next.filename,
+    conflictAction: next.conflictAction
+  });
+});
+
+chrome.downloads.onChanged.addListener((delta) => {
+  if (delta.state?.current === "complete") {
+    moveCompletedDownload(delta.id);
+    cleanupArchivedDownloads();
+  }
+});
+
+chrome.tabs.onCreated.addListener((tab) => {
+  handlePotentialViewerTab(tab);
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.url || changeInfo.status === "complete") {
+    handlePotentialViewerTab(tab);
+  }
+});
+
+chrome.debugger.onEvent.addListener((source, method, params) => {
+  if (method === "Network.responseReceived") {
+    const capture = viewerCaptures.get(source.tabId);
+    if (capture && params.response.status === 200 &&
+        isLikelyFileResponse(params.response, capture.queuedDownload)) {
+      capture.responses.set(params.requestId, params.response);
+    }
+  }
+  if (method === "Network.loadingFinished") {
+    handleDebugResponse(source.tabId, params);
+  }
+});
+
+async function downloadTextFile(payload) {
+  const options = await chrome.storage.sync.get(DEFAULT_OPTIONS);
+  const safeFolder = sanitizePathSegment(options.downloadFolder);
+  const safeFilename = sanitizeFilename(payload.filename || "公文無障礙.html");
+  const mimeType = payload.mimeType || "text/html;charset=utf-8";
+  const url = `data:${mimeType},${encodeURIComponent(payload.content || "")}`;
+
+  try {
+    const downloadId = await chrome.downloads.download({
+      url,
+      filename: joinDownloadPath(safeFolder, safeFilename),
+      conflictAction: options.overwriteExisting ? "overwrite" : "uniquify",
+      saveAs: Boolean(options.askWhereToSave)
+    });
+    return { ok: true, downloadId };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+async function downloadUrl(payload) {
+  const options = await chrome.storage.sync.get(DEFAULT_OPTIONS);
+  const safeFolder = sanitizePathSegment(options.downloadFolder);
+  const safeFilename = sanitizeFilename(payload.filename || "附件");
+
+  try {
+    // Fetch and validate the body before naming it as a PDF or Office file.
+    const response = await fetch(payload.url, {
+      credentials: "include", signal: AbortSignal.timeout(15000)
+    });
+    if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (!isExpectedFileBytes(bytes, safeFilename)) {
+      throw new Error("回傳的是檢視頁或不完整檔案，尚未取得附件本體");
+    }
+    const base64 = bytesToBase64(bytes);
+    if (payload.targetFolder) {
+      return helperWriteBase64File({
+        targetFolder: payload.targetFolder, filename: safeFilename, base64
+      });
+    }
+    const downloadId = await chrome.downloads.download({
+      url: `data:application/octet-stream;base64,${base64}`,
+      filename: joinDownloadPath(safeFolder, safeFilename),
+      conflictAction: options.overwriteExisting ? "overwrite" : "uniquify",
+      saveAs: Boolean(options.askWhereToSave)
+    });
+    return { ok: true, downloadId };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+async function queueDownloadFilenames(payload, sender) {
+  const options = await chrome.storage.sync.get(DEFAULT_OPTIONS);
+  const safeFolder = sanitizePathSegment(options.downloadFolder);
+  const conflictAction = options.overwriteExisting ? "overwrite" : "uniquify";
+  const filenames = Array.isArray(payload?.filenames) ? payload.filenames : [];
+  const targetFolder = payload?.targetFolder || "";
+  const writeBackToTabId = (payload?.writeBackToTab || targetFolder) ? sender?.tab?.id : null;
+  const sourceTabId = sender?.tab?.id || null;
+  const shouldCaptureFile = Boolean(writeBackToTabId || targetFolder);
+
+  const queuedItems = filenames
+    .map((filename) => sanitizeFilename(filename))
+    .filter(Boolean)
+    .map((filename) => ({
+      filename: joinDownloadPath(safeFolder, filename),
+      rawFilename: filename,
+      writeBackToTabId,
+      targetFolder,
+      sourceTabId,
+      startedAt: Date.now(),
+      sourceFrameId: sender?.frameId ?? 0,
+      expiresAt: Date.now() + 45000,
+      captureToHelper: Boolean(targetFolder),
+      conflictAction
+    }));
+
+  pendingViewerDownloads = [...queuedItems];
+  pendingDownloadNames = shouldCaptureFile ? [] : [...queuedItems];
+
+  return { ok: true, count: queuedItems.length };
+}
+
+async function helperPing() {
+  const options = await chrome.storage.sync.get(DEFAULT_OPTIONS);
+
+  try {
+    const response = await fetch(`${options.helperUrl}/ping`, {
+      method: "POST",
+      signal: AbortSignal.timeout(3000)
+    });
+    return response.json();
+  } catch (error) {
+    return { ok: false, error: "本機助手未連線。請從 Windows 開始功能表開啟「公文助手 → 啟動助手」；仍無法連線時，執行安裝包的「修復.cmd」。首次使用請先執行「安裝.cmd」" };
+  }
+}
+
+async function helperSelectFolder(ticket) {
+  const options = await chrome.storage.sync.get(DEFAULT_OPTIONS);
+
+  try {
+    const route = ticket ? 'status' : 'start';
+    const response = await fetch(`${options.helperUrl}/folder-picker/${route}`, {
+      method: 'POST',
+      ...(ticket ? {headers:{'Content-Type':'application/json'}, body:JSON.stringify({ticket})} : {}),
+      signal: AbortSignal.timeout(5000)
+    });
+    const result = await response.json();
+    if (result.error === 'Unknown route') {
+      return {ok:false, error:'本機助手尚未載入新版。請重新啟動本機助手，再選取資料夾。'};
+    }
+    return result;
+  } catch (error) {
+    return { ok: false, error: "本機搬檔助手未啟動。請先執行『啟動.cmd』；若曾在解壓縮完成前安裝，請等待全部解壓完成，再從完整套件執行『修復.cmd』。" };
+  }
+}
+
+async function helperWriteTextFile(payload) {
+  const options = await chrome.storage.sync.get(DEFAULT_OPTIONS);
+
+  try {
+    const response = await fetch(`${options.helperUrl}/write-text`, {
+      method: "POST",
+      signal: AbortSignal.timeout(15000),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    return response.json();
+  } catch (error) {
+    return { ok: false, error: "本機搬檔助手未啟動。請先執行『啟動.cmd』；若曾在解壓縮完成前安裝，請等待全部解壓完成，再從完整套件執行『修復.cmd』。" };
+  }
+}
+
+async function moveCompletedDownload(downloadId) {
+  const moveInfo = moveAfterDownloads.get(downloadId);
+  if (!moveInfo) return;
+  moveAfterDownloads.delete(downloadId);
+
+  const options = await chrome.storage.sync.get(DEFAULT_OPTIONS);
+  const [downloadItem] = await chrome.downloads.search({ id: downloadId });
+  if (!downloadItem?.filename) return;
+
+  try {
+    const response = await fetch(`${options.helperUrl}/move-file`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source: downloadItem.filename,
+        targetFolder: moveInfo.targetFolder,
+        filename: moveInfo.rawFilename || moveInfo.filename
+      })
+    });
+    const result = await response.json();
+    await notifyMoveDone(moveInfo, result);
+  } catch (error) {
+    await notifyMoveDone(moveInfo, { ok: false, error: "本機搬檔助手未啟動或搬檔失敗" });
+  }
+}
+
+async function notifyMoveDone(moveInfo, result) {
+  if (!moveInfo.sourceTabId) return;
+
+  try {
+    await chrome.tabs.sendMessage(moveInfo.sourceTabId, {
+      type: "MOVE_FILE_DONE",
+      payload: {
+        ok: Boolean(result?.ok),
+        error: result?.error || "",
+        path: result?.path || "",
+        filename: moveInfo.rawFilename || moveInfo.filename
+      }
+    });
+  } catch (error) {
+    // The original tab may no longer be available.
+  }
+}
+
+async function handlePotentialViewerTab(tab) {
+  if (!tab?.id || !tab.url || !pendingViewerDownloads.length) return;
+  if (!isViewerUrl(tab.url)) return;
+  pendingViewerDownloads = pendingViewerDownloads.filter((item) => item.expiresAt > Date.now());
+  const index = pendingViewerDownloads.findIndex((item) =>
+    tab.openerTabId === item.sourceTabId || tab.id === item.viewerTabId);
+  if (index < 0) return;
+
+  const [next] = pendingViewerDownloads.splice(index, 1);
+  next.viewerUrl = tab.url;
+  if (next.writeBackToTabId || next.captureToHelper) {
+    const fetched = await fetchViewerFileDirect(tab.url, next);
+    if (fetched) {
+      try {
+        await chrome.tabs.remove(tab.id);
+      } catch (error) {
+        // The user may already have closed the preview tab.
+      }
+      return;
+    }
+
+    const written = await captureViewerFile(tab, next);
+    if (written) {
+      try {
+        await chrome.tabs.remove(tab.id);
+      } catch (error) {
+        // The user may already have closed the preview tab.
+      }
+      return;
+    }
+
+    notifyViewerWriteFailed(next);
+    return;
+  }
+
+  await downloadViewerUrl(tab.url, next);
+
+  try {
+    await chrome.tabs.remove(tab.id);
+  } catch (error) {
+    // The user may already have closed the preview tab.
+  }
+}
+
+async function writeViewerUrlBackToTab(url, queuedDownload) {
+  try {
+    const response = await chrome.tabs.sendMessage(queuedDownload.writeBackToTabId, {
+      type: "WRITE_VIEWER_URL",
+      payload: {
+        url,
+        filename: queuedDownload.rawFilename || queuedDownload.filename
+      }
+    });
+    return Boolean(response?.ok);
+  } catch (error) {
+    return false;
+  }
+}
+
+async function fetchViewerFileDirect(viewerUrl, queuedDownload) {
+  const candidateUrls = buildViewerDownloadCandidates(viewerUrl);
+
+  for (const url of candidateUrls) {
+    try {
+      const response = await fetch(url, {
+        credentials: "include",
+        cache: "no-store",
+        signal: AbortSignal.timeout(12000)
+      });
+      if (response.status !== 200) {
+        queuedDownload.captureError = `附件回應 HTTP ${response.status}`;
+        continue;
+      }
+
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const filename = resolveCapturedFilename(queuedDownload.rawFilename || queuedDownload.filename,
+        bytes, response.headers.get("content-type"), response.headers.get("content-disposition"));
+      if (!isExpectedFileBytes(bytes, filename)) {
+        queuedDownload.captureError ||= `附件內容驗證失敗（${response.headers.get("content-type") || "未知類型"}，${bytes.length} bytes）`;
+        continue;
+      }
+      const base64 = bytesToBase64(bytes);
+      const payload = {
+        filename,
+        base64,
+        mimeType: response.headers.get("content-type") || "application/octet-stream"
+      };
+      const result = queuedDownload.captureToHelper
+        ? await helperWriteBase64File({
+          ...payload,
+          targetFolder: queuedDownload.targetFolder
+        })
+        : await chrome.tabs.sendMessage(queuedDownload.writeBackToTabId, {
+          type: "WRITE_FILE_BYTES",
+          payload
+        }, { frameId: queuedDownload.sourceFrameId });
+
+      if (result?.ok) {
+        if (queuedDownload.captureToHelper && result.path) {
+          queuedDownload.savedPath = result.path;
+          archivedDownloadJobs.add(queuedDownload);
+          await cleanupArchivedDownloads();
+        }
+        await notifyAttachmentCaptureDone(queuedDownload, true, "");
+        return true;
+      }
+      queuedDownload.captureError = result?.error || "附件寫入失敗";
+    } catch (error) {
+      queuedDownload.captureError ||= error.message;
+    }
+  }
+
+  return false;
+}
+
+function buildViewerDownloadCandidates(viewerUrl) {
+  const viewer = new URL(viewerUrl);
+  if (!isViewerUrl(viewer.href)) return [viewerUrl];
+  // Verified in the live viewer's iframe on 2026-09-09. Preserve the encoded token.
+  const file = new URL(viewer.href);
+  file.pathname = "/FKEditor/Editor_LIB_FileContent.ashx";
+  return [file.href, viewerUrl];
+}
+
+async function captureViewerFile(tab, queuedDownload) {
+  const debuggee = { tabId: tab.id };
+
+  try {
+    await chrome.debugger.attach(debuggee, "1.3");
+    viewerCaptures.set(tab.id, {
+      queuedDownload,
+      resolve: null,
+      responses: new Map()
+    });
+    await chrome.debugger.sendCommand(debuggee, "Network.enable");
+
+    const capture = new Promise((resolve) => {
+      const current = viewerCaptures.get(tab.id);
+      viewerCaptures.set(tab.id, { ...current, resolve });
+      setTimeout(() => resolve(null), 10000);
+    });
+
+    await chrome.debugger.sendCommand(debuggee, "Page.reload", { ignoreCache: true });
+    const file = await capture;
+
+    if (!file) return false;
+
+    const bytes = Uint8Array.from(atob(file.base64), char => char.charCodeAt(0));
+    const filename = resolveCapturedFilename(queuedDownload.rawFilename || queuedDownload.filename, bytes, file.mimeType);
+    if (!isExpectedFileBytes(bytes, filename)) return false;
+
+    const response = queuedDownload.captureToHelper
+      ? await helperWriteBase64File({
+        targetFolder: queuedDownload.targetFolder,
+        filename,
+        base64: file.base64,
+        mimeType: file.mimeType
+      })
+      : await chrome.tabs.sendMessage(queuedDownload.writeBackToTabId, {
+        type: "WRITE_FILE_BYTES",
+        payload: {
+          filename,
+          base64: file.base64,
+          mimeType: file.mimeType
+        }
+      }, { frameId: queuedDownload.sourceFrameId });
+
+    if (response?.ok) {
+      if (queuedDownload.captureToHelper && response.path) {
+        queuedDownload.savedPath = response.path;
+        archivedDownloadJobs.add(queuedDownload);
+        await cleanupArchivedDownloads();
+      }
+      await notifyAttachmentCaptureDone(queuedDownload, true, "");
+    }
+    return Boolean(response?.ok);
+  } catch (error) {
+    queuedDownload.captureError = error.message;
+    return false;
+  } finally {
+    viewerCaptures.delete(tab.id);
+    try {
+      await chrome.debugger.detach(debuggee);
+    } catch (error) {
+      // Debugger may already be detached if the tab closed.
+    }
+  }
+}
+
+function matchesArchivedDownload(item, job) {
+  const time = Date.parse(item.startTime);
+  if (item.state !== "complete" || !job.savedPath || !job.viewerUrl ||
+      !Number.isFinite(time) || time < job.startedAt || time > job.startedAt + 120000) return false;
+  const expected = new URL(job.viewerUrl);
+  return [item.url, item.finalUrl].filter(Boolean).some(value => {
+    try {
+      const url = new URL(value);
+      return url.origin === expected.origin &&
+        url.pathname === "/FKEditor/Editor_LIB_FileContent.ashx" &&
+        Boolean(expected.searchParams.get("PathFile")) &&
+        url.searchParams.get("PathFile") === expected.searchParams.get("PathFile");
+    } catch { return false; }
+  });
+}
+
+async function cleanupArchivedDownloads() {
+  for (const job of archivedDownloadJobs) {
+    if (Date.now() > job.startedAt + 300000) { archivedDownloadJobs.delete(job); continue; }
+    try {
+      const items = await chrome.downloads.search({startedAfter:new Date(job.startedAt).toISOString(),state:"complete"});
+      for (const item of items) {
+        if (!matchesArchivedDownload(item, job) || cleanupInProgress.has(item.id) || item.exists === false) continue;
+        cleanupInProgress.add(item.id);
+        try {
+          const options = await chrome.storage.sync.get(DEFAULT_OPTIONS);
+          const response = await fetch(`${options.helperUrl}/recycle-duplicate`, {
+            method:"POST", headers:{"Content-Type":"application/json"}, signal:AbortSignal.timeout(10000),
+            body:JSON.stringify({source:item.filename,target:job.savedPath,startedAt:new Date(job.startedAt).toISOString()})
+          });
+          const result = await response.json();
+          if (!result.ok) console.warn("Duplicate retained:", result.error);
+        } finally { cleanupInProgress.delete(item.id); }
+      }
+    } catch (error) { console.warn("Duplicate cleanup skipped:", error.message); }
+  }
+}
+
+async function helperWriteBase64File(payload) {
+  const options = await chrome.storage.sync.get(DEFAULT_OPTIONS);
+
+  try {
+    const response = await fetch(`${options.helperUrl}/write-base64`, {
+      method: "POST",
+      signal: AbortSignal.timeout(15000),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    return response.json();
+  } catch (error) {
+    return { ok: false, error: "本機搬檔助手未啟動或寫檔失敗" };
+  }
+}
+
+async function handleDebugResponse(tabId, params) {
+  const capture = viewerCaptures.get(tabId);
+  if (!capture?.resolve) return;
+  const response = capture.responses.get(params.requestId);
+  if (!response) return;
+  capture.responses.delete(params.requestId);
+
+  try {
+    const body = await chrome.debugger.sendCommand({ tabId }, "Network.getResponseBody", {
+      requestId: params.requestId
+    });
+    const base64 = body.base64Encoded ? body.body : textToBase64(body.body);
+    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+    if (!isExpectedFileBytes(bytes, capture.queuedDownload.rawFilename || capture.queuedDownload.filename)) return;
+    capture.resolve({
+      base64,
+      mimeType: response.mimeType || "application/octet-stream"
+    });
+  } catch (error) {
+    // Some PDF viewer internal responses cannot expose bodies.
+  }
+}
+
+function resolveCapturedFilename(filename, bytes, mimeType = "", disposition = "") {
+  if (getFileExtension(filename) !== "bin") return filename;
+  let sourceName = "";
+  const encoded = String(disposition || "").match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
+  const plain = String(disposition || "").match(/filename\s*=\s*(?:"([^"]+)"|([^;]+))/i);
+  try { sourceName = encoded ? decodeURIComponent(encoded[1]) : plain?.[1] || plain?.[2] || ""; } catch {}
+  let extension = getFileExtension(sourceName.trim());
+  if (!/^(pdf|docx?|xlsx?|pptx?|odt|ods|odp|zip|rar|7z|csv|txt|jpg|jpeg|png)$/i.test(extension)) extension = "";
+  const head = new TextDecoder().decode(bytes.subarray(0, 8));
+  if (head.startsWith("%PDF-")) extension = "pdf";
+  if (!extension) {
+    const mime = String(mimeType || "").split(";")[0].trim().toLowerCase();
+    extension = ({
+      "application/pdf": "pdf", "application/msword": "doc",
+      "application/vnd.ms-excel": "xls", "application/vnd.ms-powerpoint": "ppt",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+      "application/vnd.oasis.opendocument.text": "odt",
+      "application/vnd.oasis.opendocument.spreadsheet": "ods",
+      "application/vnd.oasis.opendocument.presentation": "odp",
+      "application/zip": "zip", "image/png": "png", "image/jpeg": "jpg",
+      "text/csv": "csv", "text/plain": "txt"
+    })[mime] || "";
+  }
+  return extension ? filename.replace(/\.bin$/i, `.${extension}`) : filename;
+}
+
+function isExpectedFileBytes(bytes, filename) {
+  if (bytes.length < 8) return false;
+  const head = new TextDecoder().decode(bytes.subarray(0, 512)).trimStart();
+  if (/^<(?:!doctype|html|head|body|script)/i.test(head)) return false;
+  const extension = getFileExtension(filename);
+  if (extension === "pdf") {
+    const tail = new TextDecoder().decode(bytes.subarray(Math.max(0, bytes.length - 2048)));
+    return head.startsWith("%PDF-") && tail.includes("%%EOF");
+  }
+  if (["xlsx", "docx", "pptx", "odt", "ods", "odp", "zip"].includes(extension)) {
+    if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return false;
+    // A ZIP must include its end-of-central-directory record, not just a header.
+    for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
+      if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 5 && bytes[i + 3] === 6) return true;
+    }
+    return false;
+  }
+  return !head.startsWith("<");
+}
+
+function isLikelyFileResponse(response, queuedDownload) {
+  const mime = String(response?.mimeType || "").toLowerCase();
+  const url = String(response?.url || "");
+  const filename = queuedDownload.rawFilename || queuedDownload.filename || "";
+  const extension = getFileExtension(filename);
+
+  if (mime.includes("text/html")) return false;
+  if (extension === "pdf" && mime.includes("pdf")) return true;
+  if (["xlsx", "docx", "pptx"].includes(extension) && /spreadsheet|wordprocessing|presentation|octet-stream|zip/i.test(mime)) return true;
+  if (/Editor_LIB_FileContent\.ashx|Editor_LIB_Viewer_File|Editor_LIB_Download_File|Viewer_File|Download_File/i.test(url) && !mime.includes("html")) return true;
+  return false;
+}
+
+function textToBase64(text) {
+  const bytes = new TextEncoder().encode(text);
+  return bytesToBase64(bytes);
+}
+
+function arrayBufferToBase64(buffer) {
+  return bytesToBase64(new Uint8Array(buffer));
+}
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunkSize) {
+    const chunk = bytes.subarray(index, index + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+async function notifyViewerWriteFailed(queuedDownload) {
+  try {
+    await chrome.tabs.sendMessage(queuedDownload.writeBackToTabId, {
+      type: "VIEWER_WRITE_FAILED",
+      payload: {
+        filename: queuedDownload.rawFilename || queuedDownload.filename
+      }
+    }, { frameId: queuedDownload.sourceFrameId });
+  } catch (error) {
+    // The original tab may no longer be active.
+  }
+
+  await notifyAttachmentCaptureDone(queuedDownload, false,
+    queuedDownload.captureError || "無法直接存取附件本體");
+}
+
+async function notifyAttachmentCaptureDone(queuedDownload, ok, error) {
+  try {
+    await chrome.tabs.sendMessage(queuedDownload.writeBackToTabId, {
+      type: "ATTACHMENT_CAPTURE_DONE",
+      payload: {
+        ok,
+        error,
+        filename: queuedDownload.rawFilename || queuedDownload.filename
+      }
+    }, { frameId: queuedDownload.sourceFrameId });
+  } catch (sendError) {
+    // The original tab may no longer be active.
+  }
+}
+
+async function downloadViewerUrl(url, queuedDownload) {
+  const result = await downloadUrl({
+    url, filename: queuedDownload.rawFilename, targetFolder: queuedDownload.targetFolder
+  });
+  if (!result.ok) await notifyViewerWriteFailed(queuedDownload);
+  return result;
+}
+
+function isViewerUrl(url) {
+  return /^https:\/\/edms\.tycg\.gov\.tw\/FKEditor\/Editor_LIB_Viewer_File/i.test(url);
+}
+
+function joinDownloadPath(folder, filename) {
+  return folder ? `${folder}/${filename}` : filename;
+}
+
+function sanitizePathSegment(value) {
+  return String(value || "")
+    .replace(/^[a-zA-Z]:[\\/]/, "")
+    .split(/[\\/]+/)
+    .map(sanitizeFilename)
+    .filter(Boolean)
+    .join("/");
+}
+
+function sanitizeFilename(value) {
+  return String(value || "")
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
+}
+
+function getFileExtension(filename) {
+  const match = String(filename || "").match(/\.([A-Za-z0-9]+)$/);
+  return match ? match[1].toLowerCase() : "";
+}

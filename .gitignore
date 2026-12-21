@@ -1,0 +1,23 @@
+# Large local runtimes & binaries (distribute via GitHub Releases instead)
+converter/
+runtime/
+release/
+installer/*.msi
+installer/*.zip
+tutorial/
+
+# Private local analysis, logs, and test outputs (NEVER commit)
+analysis-114/
+helper/helper.log
+test-output/
+
+# OS & build artifacts
+**/__pycache__/
+*.pyc
+*.log
+.DS_Store
+Thumbs.db
+node_modules/
+
+# Separate embedded repo (docs/privacy.html is tracked instead)
+online-manual/

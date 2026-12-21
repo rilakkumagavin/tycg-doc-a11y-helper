@@ -1,0 +1,30 @@
+.qx-archive {
+  margin: .4rem 0;
+  padding: .5rem;
+  color: #18362a;
+  background: white;
+  border: 1px solid #bfd1c7;
+  font: 14px/1.4 system-ui, sans-serif;
+}
+.qx-archive button {
+  margin-right: .55rem;
+  padding: .3rem .65rem;
+  border: 0;
+  border-radius: 4px;
+  background: #207446;
+  color: white;
+  cursor: pointer;
+  font: inherit;
+}
+.qx-archive button:disabled { opacity: .55; cursor: default; }
+.qx-archive-review:empty { display: none; }
+.qx-archive-review ul { max-height: 12rem; overflow: auto; padding-left: 1.5rem; }
+.qx-archive-opinion-match {
+  padding: 0 .2em;
+  border-radius: 3px;
+  background: #d8f1e3;
+  color: #124d2d;
+  font-weight: 700;
+}
+.qx-archive-check { margin: 0 0 0 .25rem; vertical-align: middle; }
+.qx-archive-review-check { margin: 0 .5rem 0 0; }

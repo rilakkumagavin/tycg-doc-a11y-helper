@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <title>公文無障礙轉換設定</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main>
+    <h1>公文無障礙轉換設定</h1>
+    <form id="options-form">
+      <label>
+        下載子資料夾
+        <input id="downloadFolder" name="downloadFolder" autocomplete="off" placeholder="公文無障礙">
+      </label>
+      <p class="hint">瀏覽器外掛只能指定相對於預設下載資料夾的路徑，例如「公文無障礙/1150006642」。</p>
+
+      <label>
+        無障礙 HTML 檔名後綴
+        <input id="htmlSuffix" name="htmlSuffix" autocomplete="off" placeholder="_無障礙">
+      </label>
+
+      <label>
+        附件預設前綴
+        <input id="attachmentPrefix" name="attachmentPrefix" autocomplete="off" placeholder="附件">
+      </label>
+
+      <label class="checkbox">
+        <input id="overwriteExisting" name="overwriteExisting" type="checkbox">
+        同名檔案直接覆蓋
+      </label>
+
+      <label class="checkbox">
+        <input id="askWhereToSave" name="askWhereToSave" type="checkbox">
+        每次下載時詢問存檔位置
+      </label>
+
+      <fieldset id="panel-visibility">
+        <legend>公文助手面板顯示</legend>
+        <label class="checkbox"><input name="schoolSite" type="checkbox" checked>公告到學校網站</label>
+        <label class="checkbox"><input name="html" type="checkbox" checked>產生公告 HTML</label>
+        <label class="checkbox"><input name="monica" type="checkbox" checked>開 Monica 處理</label>
+      </fieldset>
+
+      <button type="submit">儲存設定</button>
+      <output id="status" aria-live="polite"></output>
+    </form>
+  </main>
+  <script src="options.js"></script>
+</body>
+</html>
