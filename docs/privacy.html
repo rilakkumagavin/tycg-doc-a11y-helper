@@ -5,35 +5,65 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>隱私權政策 — 公文無障礙轉換與附件下載</title>
   <style>
-    body{margin:0;background:#f3f6f4;color:#18221d;font-family:system-ui,"Noto Sans TC",sans-serif;line-height:1.7}
-    main{max-width:740px;margin:32px auto;padding:28px 32px;background:#fff;border:1px solid #d5e0da;border-radius:14px;box-shadow:0 4px 16px rgba(16,44,29,.06)}
+    body{margin:0;background:#f3f6f4;color:#18221d;font-family:system-ui,"Noto Sans TC",sans-serif;line-height:1.75}
+    main{max-width:780px;margin:32px auto;padding:28px 34px;background:#fff;border:1px solid #d5e0da;border-radius:14px;box-shadow:0 4px 16px rgba(16,44,29,.06)}
     h1{margin:0 0 8px;color:#1b6f45;font-size:24px}
-    h2{margin:22px 0 8px;color:#165c39;font-size:17px}
+    h2{margin:24px 0 8px;color:#165c39;font-size:17px;border-bottom:1px solid #e4ece7;padding-bottom:4px}
     p,li{font-size:14.5px;color:#2b3a32}
+    ul{padding-left:20px}
+    li{margin-bottom:6px}
+    code{background:#eef4f0;padding:1px 5px;border-radius:4px;font-size:13.5px}
     .meta{color:#526159;font-size:13px;margin-bottom:20px}
+    .notice{background:#f1f8f4;border-left:4px solid #1b6f45;padding:12px 14px;border-radius:6px;margin:14px 0}
   </style>
 </head>
 <body>
 <main>
   <h1>隱私權政策</h1>
-  <p class="meta">擴充功能名稱：公文無障礙轉換與附件下載（桃園公文小助手）｜最後更新：2026 年 12 月</p>
+  <p class="meta">擴充功能名稱：公文無障礙轉換與附件下載（桃園公文小助手）｜最後更新：2026 年 12 月（適用 v0.10.48 及以上版本）</p>
 
-  <h2>1. 不蒐集、不販售個人資料</h2>
-  <p>本擴充功能完全於使用者的 Chrome／Edge 瀏覽器本機端運作。開發者<strong>不會蒐集、儲存、傳送或販售</strong>任何公文內容、帳號憑證、瀏覽紀錄或個人識別資料至第三方伺服器。</p>
+  <h2>1. 開發者不蒐集、不回傳、不販售資料</h2>
+  <p>本擴充功能不設有開發者後端伺服器。開發者<strong>不會蒐集、儲存、追蹤或販售</strong>任何公文內容、帳號憑證、個人識別資料或瀏覽紀錄。所有頁面解析、無障礙 HTML 轉換、PDF 合併（<code>pdf-lib</code>）與離線圖片文字辨識（<code>Tesseract.js</code>）皆於使用者本機瀏覽器內執行，且不載入任何遠端執行程式碼。</p>
 
-  <h2>2. 本機儲存之設定項目</h2>
-  <p>本擴充功能僅使用瀏覽器內建的 <code>chrome.storage</code> 保存使用者自行設定的偏好項目，例如常用擬辦用語、面板顯示開關、使用者自行填寫的學校網站公告網址，以及常用公告標籤／可讀群組組合。這些資料僅存在使用者的瀏覽器設定檔中，可隨時於擴充功能設定或移除外掛時清除。</p>
-
-  <h2>3. 網站權限與網路連線說明</h2>
+  <h2>2. 讀取與傳送資料之具體情境（皆由使用者主動觸發）</h2>
+  <p>為完成本擴充功能之單一核心用途（協助桃園市學校行政人員整理公文、發布無障礙校網公告與建立行程提醒），擴充功能僅於<strong>使用者主動點擊對應按鈕</strong>時存取或傳遞以下資料：</p>
   <ul>
-    <li><strong>桃園市公文系統（odis.tycg.gov.tw、edms.tycg.gov.tw）</strong>：僅在使用者開啟公文頁面時顯示輔助面板，進行無障礙 HTML 轉換、附件下載與簽辦輔助。</li>
-    <li><strong>使用者自行授權之學校網站（optional_host_permissions）</strong>：僅於使用者主動填寫並授權自己的學校網站後，沿用同一瀏覽器的登入狀態於背景讀取該校公告標籤／群組並送出使用者確認的公告內容與附件。</li>
-    <li><strong>版本更新檢查（sites.google.com）</strong>：僅讀取公開版本資訊頁以提示是否有新版本，不傳送任何使用者資料。</li>
-    <li><strong>無追蹤與廣告</strong>：本擴充功能不含任何分析追蹤碼（Analytics）、廣告或遠端載入執行程式碼。</li>
+    <li><strong>桃園市公文系統（<code>odis.tycg.gov.tw</code>、<code>edms.tycg.gov.tw</code>）</strong>：讀取使用者當前開啟公文的文號、主旨、正文、批核紀錄與附件，用以產生無障礙 HTML、自動命名下載附件、合併本文與批核紀錄 PDF，以及輔助簽辦與批次歸檔。</li>
+    <li><strong>使用者自行授權之學校網站（選用權限 <code>https://*/*</code>）</strong>：僅在使用者自行輸入學校網址、公告入口並主動同意瀏覽器授權後，沿用同一瀏覽器的登入狀態讀取該校公告標籤與可讀群組，並於使用者按「直接發佈公告」或「一鍵同步更新」時，將使用者確認之公告標題、HTML 內文、標籤／群組與勾選附件送至該學校網站。</li>
+    <li><strong>Google 行事曆（<code>calendar.google.com</code>）</strong>：僅在使用者主動點擊「加入 Google 行事曆」並確認彈窗中的日期、時間、地點與活動說明後，將該筆活動欄位透過網址參數開啟 Google 行事曆新增活動頁，由使用者於 Google 頁面自行決定是否儲存。</li>
+    <li><strong>Monica AI 輔助（<code>monica.im</code>）</strong>：僅在使用者主動點擊「開 Monica 處理」時，擷取目前公文正文（排除正副本與簽核資訊）暫存於本機工作階段（<code>chrome.storage.session</code>）並開啟 <code>monica.im</code> 分頁協助帶入，由使用者自行決定是否送出處理。</li>
+    <li><strong>選配本機轉檔助手（<code>http://127.0.0.1:17630</code>）</strong>：僅在使用者自行安裝並啟動本機助手時，於同一台電腦的本機迴圈位址傳輸檔案路徑或檔案內容，以執行 Office 轉 ODF／PDF 與 Windows 內建 OCR；資料不離開使用者電腦。未安裝本機助手時，核心功能仍可透過瀏覽器原生 API 與內建離線元件獨立運作。</li>
+    <li><strong>版本更新檢查（<code>sites.google.com</code>）</strong>：僅以不附帶憑證（<code>credentials: 'omit'</code>）方式讀取公開版本頁以比對版本號，不傳送任何使用者或公文資料。</li>
   </ul>
 
-  <h2>4. 聯絡方式</h2>
-  <p>若對本隱私權政策有任何疑問，請聯繫開發維護單位：桃園市桃園區青溪國民小學 資訊組（Gavin Huang）。</p>
+  <h2>3. 權限用途說明（含 <code>debugger</code> 權限）</h2>
+  <ul>
+    <li><strong><code>debugger</code></strong>：桃園市公文系統的附件檢視器與列印預覽（批核紀錄／簽稿列印）係透過內嵌檢視器與動態串流載入，無法單以一般連結直接下載。本擴充功能僅在使用者主動按「一鍵下載」或「合併本文與批核紀錄」時，短暫掛載於該公文分頁以擷取該次檔案或預覽 PDF 內容，完成或逾時即立刻呼叫 <code>chrome.debugger.detach</code> 解除，絕不於背景持續監控其他網頁。</li>
+    <li><strong><code>optional_host_permissions</code>（<code>https://*/*</code>）</strong>：各校公告系統網域不同，本權限為選用且預設未開啟，僅於使用者自行填入學校網址並按「讀取標籤／群組」時，向瀏覽器單獨請求該校單一網域之授權。</li>
+    <li><strong><code>downloads</code>、<code>tabs</code>、<code>scripting</code>、<code>storage</code></strong>：分別用於下載與重新命名公文檔案、開啟學校登入／公告或行事曆分頁、於公文頁及已授權學校表單執行內容轉換與填寫、以及保存使用者偏好設定。</li>
+  </ul>
+
+  <h2>4. 資料儲存方式與位置</h2>
+  <ul>
+    <li><strong>Chrome 設定檔同步儲存（<code>chrome.storage.sync</code>）</strong>：保存一般功能偏好（如預設下載資料夾名稱、HTML 檔名後綴、附件前綴、覆寫／詢問存檔設定、本機助手位址、面板按鈕顯示開關與簽辦偏好）。若使用者啟用 Chrome 同步功能，此類偏好會隨使用者自己的 Chrome 帳號同步，<strong>不包含公文內文或附件</strong>。</li>
+    <li><strong>本機裝置儲存（<code>chrome.storage.local</code> 與 <code>IndexedDB</code>）</strong>：僅存放於當前電腦瀏覽器，保存使用者填寫的學校網址與公告入口、常用標籤／群組組合、上次勾選項目、常用擬辦用語、公文存檔根目錄路徑與瀏覽器原生資料夾存取控點（<code>FileSystemDirectoryHandle</code>）。</li>
+    <li><strong>暫時性工作階段儲存（<code>chrome.storage.session</code>）</strong>：僅暫存單次操作中的批次歸檔進度或 Monica 待帶入正文，關閉瀏覽器即自動清除。</li>
+  </ul>
+  <p>使用者可隨時於擴充功能選項頁重設，或於瀏覽器移除本擴充功能以清除所有已儲存之設定。</p>
+
+  <h2>5. Chrome Web Store 限制使用（Limited Use）聲明</h2>
+  <div class="notice">
+    本擴充功能對任何使用者資料之存取與處理，完全遵守《Chrome 線上應用程式商店使用者資料政策》（<a href="https://developer.chrome.com/docs/webstore/program-policies/limited-use" target="_blank" rel="noopener noreferrer">Chrome Web Store User Data Policy</a>），包括「限制使用（Limited Use）」要求：
+    <ul>
+      <li>僅將資料用於提供或改善本擴充功能對使用者明確可見之公文處理核心功能。</li>
+      <li>絕不將使用者資料傳送或揭露予未經使用者主動操作指定之第三方（除法律要求或經使用者明確觸發送往其學校網站、Google 行事曆或 Monica 外）。</li>
+      <li>絕不將使用者資料用於個人化／再行銷廣告、信用評估、借貸審核或販售給資料仲介商。</li>
+      <li>不含任何第三方分析追蹤碼（Analytics）或廣告程式。</li>
+    </ul>
+  </div>
+
+  <h2>6. 聯絡方式</h2>
+  <p>若對本隱私權政策或資料處理方式有任何疑問，請聯繫開發維護單位：桃園市桃園區青溪國民小學 資訊組（Gavin Huang）。</p>
 </main>
 </body>
 </html>

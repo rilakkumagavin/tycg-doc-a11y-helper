@@ -1,0 +1,33 @@
+Third-Party Open-Source Software Notices
+========================================
+
+This extension bundles the following open-source libraries locally for 100%
+offline, in-browser execution (no remote code is loaded from any CDN at runtime):
+
+1. pdf-lib v1.17.1 (src/vendor/pdf-lib.min.js)
+   - Project: https://github.com/Hopding/pdf-lib
+   - Copyright (c) 2019 Andrew Dillon
+   - License: MIT License (https://opensource.org/licenses/MIT)
+   - Usage: Pure-JavaScript client-side merging of official document PDFs and
+     approval record PDFs without requiring external servers or local binaries.
+
+2. Tesseract.js v5.1.1 (src/vendor/tesseract/tesseract.min.js, worker.min.js)
+   - Project: https://github.com/naptha/tesseract.js
+   - Copyright (c) 2016-2024 Jerome Wu and Tesseract.js contributors
+   - License: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+   - Usage: Offline WebAssembly fallback OCR for poster image attachments when
+     the optional local helper is unavailable. Configured with
+     workerBlobURL: false and explicit chrome.runtime.getURL(...) paths for
+     workerPath, corePath, and langPath so built-in CDN default strings are
+     never fetched at runtime.
+
+3. tesseract.js-core v5.1.0 (src/vendor/tesseract/tesseract-core-lstm.wasm.js)
+   - Project: https://github.com/naptha/tesseract.js-core
+   - Based on Tesseract OCR (Copyright Google Inc. and contributors)
+   - License: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+
+4. tessdata_fast — chi_tra (src/vendor/tesseract/chi_tra.traineddata.gz)
+   - Project: https://github.com/tesseract-ocr/tessdata_fast
+   - License: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+   - Usage: Bundled Traditional Chinese OCR model loaded strictly from the
+     local extension package.

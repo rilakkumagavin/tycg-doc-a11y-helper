@@ -261,3 +261,38 @@ test('每件核對後先關閉預覽，批次確認後重開原名單並在憑�
   assert.equal(skipped.results[0].state, 'skipped');
   assert.equal(calls.filter(([action]) => action === 'submit-transfer').length, 2);
 });
+
+test('代理決行以被代理人與決行時間核對，不略過檢查', async () => {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  try {
+    const page = await browser.newPage();
+    const inspect = async (signers, row = {}) => {
+      await page.route('https://edms.tycg.gov.tw/DocEditorHome', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `
+        <div id="showDocType">文號${item.id}便簽</div>
+        <div id="x_RadMenu_Top"><ul class="rmRootGroup"><li class="rmItem"><span class="rmRootLink">傳送歸檔</span></li></ul></div>
+        <div class="RadTreeView" id="x_RadTreeView_SignMemo"><ul>${signers.map(([name, date, opinion]) => `<li><div><span class="rtText">${name}</span></div><ul>
+          <li><div><span class="rtText">${date}</span></div></li><li><div><span class="rtText">${opinion}</span></div></li></ul></li>`).join('')}</ul></div>` }), { times: 1 });
+      await page.goto('https://edms.tycg.gov.tw/DocEditorHome');
+      await page.addScriptTag({ path: src('archive-page.js') });
+      return page.evaluate(row => archivePageAction('inspect', row), { ...item, actor: '王大同', ...row });
+    };
+    const deputy = '教務主任李小明(代理：校長王大同)';
+    for (const name of [deputy, '教務主任李小明（代理：校長王大同）', '教務主任李小明(代理:<br>\n 校長王大同)']) {
+      const result = await inspect([['組長張三', '115/12/07 10:00', '擬辦'], [name, item.date, '如擬']]);
+      assert.equal(result.qualified, true, name);
+      assert.equal(result.opinion, '如擬');
+      assert.match(result.deputy, /李小明/);
+    }
+    const plain = await inspect([['校長王大同', item.date, '如擬']]);
+    assert.equal(plain.qualified, true);
+    assert.equal(plain.deputy, undefined);
+    const reason = '無法核對決行主管與時間';
+    assert.equal((await inspect([[deputy, '115/12/07 11:27', '如擬']])).reason, reason);
+    assert.equal((await inspect([['教務主任李小明(代理：學務主任陳四)', item.date, '如擬']])).reason, reason);
+    // The deputy's own name is not the authority shown in the list.
+    assert.equal((await inspect([[deputy, item.date, '如擬']], { actor: '李小明' })).reason, reason);
+    assert.equal((await inspect([[deputy, item.date, '如擬'], ['校長王大同', item.date, '閱']])).reason, reason);
+    assert.equal((await inspect([['教務主任李小明(會辦：校長王大同)', item.date, '如擬']])).reason, reason);
+    assert.equal((await inspect([[deputy, item.date, '']])).reason, '決行紀錄沒有批示意見');
+  } finally { await browser.close(); }
+});

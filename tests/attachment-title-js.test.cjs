@@ -55,10 +55,10 @@ test('extracts DOCX title in pure JS without Python', async () => {
   const docx = buildStoreZip({
     'word/document.xml': '<w:document><w:body><w:p><w:r><w:t>中小學校長及教師</w:t></w:r><w:r><w:t>專業學習社群實施計畫</w:t></w:r></w:p></w:body></w:document>'
   });
-  const title = await api.extractAttachmentTitleFromBytes(docx, '000000000A_115001_ATTACH1.docx');
+  const title = await api.extractAttachmentTitleFromBytes(docx, 'EXAMPLEORG01_115001_ATTACH1.docx');
   assert.equal(title, '中小學校長及教師專業學習社群實施計畫');
   assert.equal(
-    api.buildRenamedAttachmentFilename('000000000A_115001_ATTACH1.docx', title),
+    api.buildRenamedAttachmentFilename('EXAMPLEORG01_115001_ATTACH1.docx', title),
     '附件1_中小學校長及教師專業學習社群實施計畫.docx'
   );
 });
@@ -68,7 +68,7 @@ test('extracts XLSX title in pure JS without Python', async () => {
     'xl/workbook.xml': '<workbook/>',
     'xl/worksheets/sheet1.xml': '<worksheet><sheetData><row><c t="inlineStr"><is><t>115社群通過名單-基礎</t></is></c></row></sheetData></worksheet>'
   });
-  const title = await api.extractAttachmentTitleFromBytes(xlsx, '000000000A_115001_ATTACH2.xlsx');
+  const title = await api.extractAttachmentTitleFromBytes(xlsx, 'EXAMPLEORG01_115001_ATTACH2.xlsx');
   assert.equal(title, '115社群通過名單');
 });
 

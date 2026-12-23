@@ -94,7 +94,7 @@ if ($Action -eq 'Uninstall') {
 }
 
 Write-Host '[1/4] 檢查解壓縮完整性' -ForegroundColor Cyan
-foreach ($req in @('helper\start-helper.ps1','helper\attachment-title.py','helper\convert-office.py','runtime\python.exe','converter\program\soffice.exe')) {
+foreach ($req in @('helper\start-helper.ps1','helper\attachment-title.py','helper\convert-office.py','helper\merge-pdfs.py','helper\ocr-image.ps1','runtime\python.exe','converter\program\soffice.exe')) {
   if (!(Test-Path -LiteralPath (Join-Path $sourceRoot $req) -PathType Leaf)) {
     throw "缺少必要檔案 $req，請先將 ZIP 完整解壓縮後再執行「安裝本機轉檔助手.cmd」。"
   }
@@ -112,6 +112,7 @@ Write-Host '[3/4] 建立開機自動啟動與開始功能表捷徑' -ForegroundC
 New-Item -ItemType Directory -Path $menuRoot -Force | Out-Null
 New-Shortcut $startupLink 'Start'
 New-Shortcut (Join-Path $menuRoot '啟動轉檔助手.lnk') 'Start'
+New-Shortcut (Join-Path $menuRoot '重新啟動轉檔助手.lnk') 'Restart'
 New-Shortcut (Join-Path $menuRoot '移除本機轉檔助手.lnk') 'Uninstall'
 
 Write-Host '[4/4] 啟動本機轉檔助手並驗證連線' -ForegroundColor Cyan

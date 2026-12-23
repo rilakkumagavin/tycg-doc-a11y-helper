@@ -60,7 +60,7 @@ async function prepareArchiveRecord(listTab, listFrame, item) {
   const preview = editor || loadingEditor;
   if (!preview) return { ...item, reason: '無法開啟對應文號的歸檔視窗' };
   return { ...item, editorTab: preview.tabId, editorFrame: preview.frameId, previewDocument: preview.documentId,
-    opinion: preview.result.opinion,
+    opinion: preview.result.opinion, deputy: preview.result.deputy,
     reason: editor ? (editor.result.qualified ? undefined : editor.result.reason) : '簽核紀錄未載入' };
 }
 

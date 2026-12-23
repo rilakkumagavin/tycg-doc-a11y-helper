@@ -40,9 +40,9 @@ test('split draft editor ignores the shortcut tooltip when locating original PDF
   });
   const tooltip = node(true), original = node();
   context.document.querySelectorAll = () => [tooltip, original];
-  const target = context.findOriginalDocumentTarget({ documentNo: '1150000101' });
+  const target = context.findOriginalDocumentTarget({ documentNo: '1150000106' });
   assert.equal(target.element, original);
-  assert.equal(target.filename, '1150000101_本文原檔.pdf');
+  assert.equal(target.filename, '1150000106_本文原檔.pdf');
   // A genuine second original remains ambiguous; do not silently choose one.
   context.document.querySelectorAll = () => [tooltip, original, node()];
   assert.equal(context.findOriginalDocumentTarget({}), null);
@@ -73,16 +73,16 @@ function mergedTree(context, specs) {
 test('merged cases retain both originals and globally numbered attachments even with identical document numbers', async () => {
   const { context } = setup();
   mergedTree(context, [
-    ['來文：1150005928', ['本文pdf', '附件1']],
-    ['併辦：1150005928', ['本文pdf', '附件2']]
+    ['來文：1150000105', ['本文pdf', '附件1']],
+    ['併辦：1150000105', ['本文pdf', '附件2']]
   ]);
-  const data = { documentNo: '1150005928', attachmentNames: ['only-main.docx'], text: '' };
+  const data = { documentNo: '1150000105', attachmentNames: ['only-main.docx'], text: '' };
   const files = context.findManagedDocumentFiles(data, {});
   assert.equal(files.originals.length, 2);
   assert.equal(files.attachments.length, 2);
   assert.equal(new Set([...files.originals, ...files.attachments].map(f => f.filename)).size, 4);
-  assert.match(files.originals[0].filename, /^來文1_1150005928_本文原檔\.pdf$/);
-  assert.match(files.originals[1].filename, /^併辦2_1150005928_本文原檔\.pdf$/);
+  assert.match(files.originals[0].filename, /^來文1_1150000105_本文原檔\.pdf$/);
+  assert.match(files.originals[1].filename, /^併辦2_1150000105_本文原檔\.pdf$/);
   assert.ok(files.attachments.every(f => !f.filename.includes('only-main')));
   assert.equal(context.findAttachmentTargets(data, {}).length, 2);
   context.runAttachmentDownloads = async (archive, targets) => ({ totalCount: targets.length });
@@ -92,10 +92,10 @@ test('merged cases retain both originals and globally numbered attachments even 
 test('merged attachment numbering may restart and names stay local to the matching document', () => {
   const { context } = setup();
   mergedTree(context, [
-    ['來文：1150005928', ['本文pdf', '附件1']],
+    ['來文：1150000105', ['本文pdf', '附件1']],
     ['併案：1150009999', ['本文pdf', '附件1', '附件2']]
   ]);
-  const files = context.findAttachmentTargets({ documentNo: '1150005928', attachmentNames: ['main.docx'], text: '' }, {});
+  const files = context.findAttachmentTargets({ documentNo: '1150000105', attachmentNames: ['main.docx'], text: '' }, {});
   assert.equal(files.length, 3);
   assert.match(files[0].filename, /main\.docx$/);
   assert.ok(files.slice(1).every(f => f.filename.endsWith('.bin') && !f.filename.includes('main')));
@@ -104,10 +104,10 @@ test('merged attachment numbering may restart and names stay local to the matchi
 
 test('single source keeps existing names while an incomplete merged tree reports missing originals', () => {
   const { context } = setup();
-  const data = { documentNo: '1150005928', attachmentNames: ['main.docx'], text: '' };
-  mergedTree(context, [['來文：1150005928', ['本文pdf', '附件1']]]);
+  const data = { documentNo: '1150000105', attachmentNames: ['main.docx'], text: '' };
+  mergedTree(context, [['來文：1150000105', ['本文pdf', '附件1']]]);
   assert.equal(context.findAttachmentTargets(data, {})[0].filename, 'main.docx');
-  mergedTree(context, [['來文：1150005928', ['本文pdf']], ['併辦：1150009999', []]]);
+  mergedTree(context, [['來文：1150000105', ['本文pdf']], ['併辦：1150009999', []]]);
   assert.throws(() => context.findManagedDocumentFiles(data, {}), /部分來文或併案找不到本文/);
 });
 
@@ -212,14 +212,18 @@ test('Monica copies only body and publication omits recipients and approval foot
 
 test('network meeting keeps contact text and links a schemeless Google Meet address', () => {
   const { context } = setup();
-  const data = {text:'主旨：校園網路\n說明：相關資訊\n一、線上會議連結：meet.google.com/abc-defg-hij\n二、電子郵件：user1@example.edu .tw 或 contact@example.com。'};
+  const data = {text:'主旨：校園網路\n說明：相關資訊\n一、線上會議連結：meet.google.com/nvg-mnhp-vqq\n二、電子郵件：contact@example.edu .tw 或 support@example.com。'};
   const html = context.buildAccessibleFragment(data);
-  assert.ok(html.includes('<a href="https://meet.google.com/abc-defg-hij">Google Meet 線上會議室</a>'));
-  assert.ok(html.includes('user1@example.edu.tw 或 contact@example.com。'));
+  assert.ok(html.includes('<a href="https://meet.google.com/nvg-mnhp-vqq">Google Meet 線上會議室</a>'));
+  assert.ok(html.includes('contact@example.edu.tw 或 support@example.com。'));
   assert.ok(html.includes('<h3>說明：</h3>\n<p>相關資訊</p>'));
-  assert.ok(context.buildMonicaPrompt(data).includes('user1@example.edu.tw'));
+  assert.ok(context.buildMonicaPrompt(data).includes('contact@example.edu.tw'));
   assert.equal(context.renderPublicationText('信箱：a@www.example.org'), '信箱：a@www.example.org');
   assert.equal(context.renderPublicationText('資訊：www.example.org。'), '資訊：<a href="https://www.example.org">資訊</a>。');
+  assert.equal(
+    context.renderPublicationText('115年12月23日（星期三），課程主題：Mac，報名網址：apple.co/apl。'),
+    '115年12月23日（星期三），課程主題：Mac，報名網址：<a href="https://apple.co/apl">報名網址</a>。'
+  );
 });
 
 test('publication separates adjacent URLs from prose and names each destination', () => {
@@ -243,4 +247,103 @@ test('parenthesized sections own their numbered children and close before next s
   assert.match(html, /<br>補充內容\s*<\/li><\/ol>\s*<\/li>\s*<li>公開觀議課/);
   assert.match(html, /填報網址\s*<\/li><\/ol>\s*<\/li><\/ol>\s*<\/li>\s*<li>相關資訊/);
   assert.equal((html.match(/<ol>/g) || []).length, (html.match(/<\/ol>/g) || []).length);
+});
+
+test('buildLeavePdfFilename names lecturer documents by lecturer and school, others by subject', () => {
+  const { context } = setup();
+  const sample = {
+    documentNo: '1150000101',
+    subject: '有關本校辦理「數位學習」培力工作坊研習，惠允教師出席，請查照。',
+    text: '桃園市立範例高級中等學校 函\n發文日期：中華民國115年11月30日\n說明：\n一、桃園市立範例高中於116年1月18日（一）\n二、辦理一場實體工作坊：\n講師：王小明老師。\n三、敬邀王小明老師擔任研習講師。\n四、惠請貴校本權責單位核予參加研習人員公差假。'
+  };
+  assert.equal(context.buildLeavePdfFilename(sample), '王小明_範例高中.pdf');
+  const teacherSample = {
+    documentNo: '1150000103',
+    subject: '辦理115學年度「正向管教」教師專業成長研習計畫，敬邀貴校林大華教師擔任講座，並請惠予公假登記，請查照。',
+    text: '桃園市龍潭區範例國民小學 函\n說明：\n一、敬邀貴校林大華教師蒞校分享。\n二、本校 林大華老師116/1/6(三)擔任桃園市範例國小正向管教研習講師。'
+  };
+  assert.equal(context.buildLeavePdfFilename(teacherSample), '林大華_範例國小.pdf');
+  assert.equal(context.buildLeavePdfFilename({ documentNo: '1150000102', subject: '有關再生電腦數位培育計畫捐贈報廢電腦一案，請查照。', text: '' }), '有關再生電腦數位培育計畫捐贈報廢電腦一案，請查照_批核.pdf');
+  // Attendees are named, but nobody is invited to lecture.
+  assert.equal(context.buildLeavePdfFilename({ documentNo: '1150000104', subject: '轉知教育訓練一案，請查照。', text: '桃園市立範例高級中等學校 函\n出席人員：王小明\n時間：116年1月18日' }), '轉知教育訓練一案，請查照_批核.pdf');
+  assert.equal(context.buildLeavePdfFilename({ ...teacherSample, text: teacherSample.text.replaceAll('林大華', '陳和明'), subject: '講師：陳和明' }), '陳和明_範例國小.pdf');
+  assert.equal(context.buildLeavePdfFilename({ documentNo: '1150000102', subject: '', text: '' }), '1150000102_批核.pdf');
+});
+
+test('pure-JS pdf-lib merger merges two PDFs without local helper', async () => {
+  const pdfLibCode = fs.readFileSync(path.join(__dirname, '../src/vendor/pdf-lib.min.js'), 'utf8');
+  const bgCode = fs.readFileSync(path.join(__dirname, '../src/background.js'), 'utf8');
+  const ctx = vm.createContext({
+    self: {}, window: {}, Uint8Array, ArrayBuffer, DataView, TextEncoder, TextDecoder, atob, btoa, console, Promise,
+    Map, Set, WeakMap, Symbol, Error, TypeError, RangeError, Object, Array, Number, String, Boolean, Math, Date, RegExp, JSON,
+    URL, AbortSignal, chrome: {
+      runtime: { onInstalled: { addListener() {} }, onMessage: { addListener() {} } },
+      downloads: { onDeterminingFilename: { addListener() {} }, onChanged: { addListener() {} } },
+      tabs: { onCreated: { addListener() {} }, onUpdated: { addListener() {} } },
+      debugger: { onEvent: { addListener() {} } },
+      storage: { sync: { async get(d) { return d; } } }
+    }
+  });
+  ctx.globalThis = ctx;
+  vm.runInContext(pdfLibCode, ctx);
+  vm.runInContext(bgCode, ctx);
+
+  const doc1 = await ctx.PDFLib.PDFDocument.create();
+  doc1.addPage([200, 200]);
+  const doc2 = await ctx.PDFLib.PDFDocument.create();
+  doc2.addPage([200, 200]);
+  doc2.addPage([200, 200]);
+  const b1 = ctx.bytesToBase64(await doc1.save());
+  const b2 = ctx.bytesToBase64(await doc2.save());
+
+  const merged = await ctx.mergeLeavePdfs({
+    originalBase64List: [b1],
+    approvalBase64: b2,
+    outputFilename: 'test_公假.pdf',
+    writeToHelper: false
+  }, { tab: { id: 1 } });
+  assert.equal(merged.ok, true);
+  assert.equal(merged.pages, 3);
+  assert.ok(merged.base64 && merged.base64.length > 50);
+});
+
+test('a later download reuses the folder found by the helper and falls back to a new one', async () => {
+  const { context } = setup('發文字號：測字第1150006662號\n主旨：研習計畫\n說明：内容');
+  await context.setRootFolder('D:\\公文');
+  const asked = [];
+  const original = context.chrome.runtime.sendMessage;
+  let folder = 'D:\\公文\\1150901-研習計畫_1150006662';
+  context.chrome.runtime.sendMessage = async message => {
+    if (message.type !== 'HELPER_FIND_FOLDER') return original(message);
+    asked.push(message.payload);
+    return { ok: true, folder };
+  };
+  const reused = await context.prepareArchiveContext();
+  assert.equal(reused.nativeFolder, folder);
+  assert.equal(reused.folderName, '1150901-研習計畫_1150006662');
+  assert.equal(asked[0].folderTail, '研習計畫_1150006662');
+  folder = '';
+  assert.match((await context.prepareArchiveContext()).nativeFolder, /^D:\\公文\\\d{7}-研習計畫_1150006662$/);
+});
+
+test('browser saving reuses the newest matching folder, skips same content and keeps edited files', async () => {
+  const { context } = setup('發文字號：測字第1150006662號\n主旨：研習計畫\n說明：内容');
+  context.Uint8Array = Uint8Array;
+  const files = new Map([['a.txt', new Blob(['edited'])]]);
+  const folder = name => ({ kind: 'directory', name });
+  const match = { ...folder('1150902-研習計畫_1150006662'), async getFileHandle(name, options) {
+    if (!files.has(name) && !options?.create) throw new Error('missing');
+    return { async getFile() { return files.get(name); }, async createWritable() { return { async write(blob) { files.set(name, blob); }, async close() {} }; } };
+  } };
+  context.root = { name: 'root', async getDirectoryHandle() { throw new Error('should not create'); }, async *entries() {
+    for (const item of [folder('1150901-研習計畫_1150006662'), match, folder('1150903-別的主旨_1150006662')]) yield [item.name, item];
+  } };
+  vm.runInContext('selectedNativeFolder = ""; selectedDirectoryHandle = root', context);
+  const result = await context.prepareArchiveContext();
+  assert.equal(result.directoryHandle, match);
+  assert.equal(await context.keepPreviousVersion(match, 'a.txt', new Blob(['edited'])), true);
+  assert.equal(files.size, 1);
+  assert.equal(await context.keepPreviousVersion(match, 'a.txt', new Blob(['newer!'])), false);
+  const kept = [...files.keys()].find(name => /^a_舊版\d{4}-\d{6}\.txt$/.test(name));
+  assert.equal(await files.get(kept).text(), 'edited');
 });

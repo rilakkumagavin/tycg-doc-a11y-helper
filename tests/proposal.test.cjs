@@ -54,3 +54,22 @@ test('helper manages custom phrases and sends editable text to the proposal acti
   assert.deepEqual(await page.evaluate(()=>window.saved.proposalPhrases),[]);
  }finally{await browser.close();}
 });
+test('removing the selected phrase also replaces the text that would be filled in',async()=>{
+ const browser=await chromium.launch({channel:'chrome',headless:true});
+ const page=await browser.newPage({viewport:{width:1100,height:900}});
+ try {
+  await page.setContent('<p>主旨：用語管理測試</p><p>說明：測試</p>');
+  await page.evaluate(()=>{
+   window.saved={proposalPhrases:['甲用語。','乙用語。']};
+   window.chrome={storage:{local:{get:async()=>window.saved,set:async value=>Object.assign(window.saved,value)}},runtime:{onMessage:{addListener(){}},sendMessage:async()=>({ok:true})}};
+  });
+  await page.addScriptTag({content:fs.readFileSync(require('node:path').join(__dirname,'../src/content.js'),'utf8')});
+  await page.locator('#tycg-proposal-choice').selectOption('甲用語。');
+  await page.locator('#tycg-proposal-manager summary').click();
+  await page.locator('#tycg-proposal-phrases').fill('乙用語。');
+  await page.locator('#tycg-proposal-save').click();
+  await page.locator('#tycg-accessibility-status').filter({hasText:'已儲存 1 筆'}).waitFor();
+  assert.equal(await page.locator('#tycg-proposal-choice').inputValue(),'乙用語。');
+  assert.equal(await page.locator('#tycg-proposal-text').inputValue(),'乙用語。');
+ }finally{await browser.close();}
+});

@@ -4,7 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {chromium}=require('playwright');
 
-async function createPage(browser, subject, custom = false) {
+async function createPage(browser, subject, custom = false, options = {}) {
   const page=await browser.newPage();
   await page.setContent(`<!doctype html><html><body>
     <p>主旨：${subject}</p><p>說明：依內容辦理。</p>
@@ -34,7 +34,7 @@ async function createPage(browser, subject, custom = false) {
           <button id="archive-confirm">確定</button>
         </section>
         <button id="decision-tab">決行層級</button>
-        <section id="decision-panel" role="dialog" hidden><strong>決行層級：</strong><div>${custom ? '<select id="decisionSelector" hidden><option>第一層決行</option><option>第二層決行</option></select><span id="decisionSelector-button" role="combobox" aria-expanded="false" aria-owns="decisionSelector-menu"><span class="ui-selectmenu-text">第一層決行</span></span>' : '<select id="decision"><option>第一層決行</option><option>第二層決行</option></select>'}</div><button id="decision-done">完成</button></section>
+        <section id="decision-panel" role="dialog" hidden><strong>決行層級：</strong><div>${custom ? '<select id="decisionSelector" hidden><option>第一層決行</option><option>第二層決行</option></select><span id="decisionSelector-button" role="combobox" aria-expanded="false" aria-owns="decisionSelector-menu"><span class="ui-selectmenu-text">第一層決行</span></span>' : '<select id="decision"><option>第一層決行</option><option>第二層決行</option><option>第三層決行</option></select>'}</div><button id="decision-done">完成</button></section>
         <div id="decision-summary">第　層決行</div>
         <label><input id="no-meeting" type="checkbox">免會辦</label>`;
       const dialog=memo.querySelector('#decision-panel');
@@ -87,10 +87,11 @@ async function createPage(browser, subject, custom = false) {
   const filingAgent=fs.readFileSync(path.join(__dirname,'../src/filing-agent.js'),'utf8');
   await page.addScriptTag({content:filingAgent});
   await page.frameLocator('#sign-frame').locator('body').evaluate((_,script)=>{(0,eval)(script);},filingAgent);
-  await page.evaluate(()=>{
+  await page.evaluate(options=>{
     window.chrome={
       storage:{local:{get:async()=>({}),set:async()=>{}}},
       runtime:{onMessage:{addListener(){}},sendMessage:async message=>{
+        if(message.type==='GET_OPTIONS') return options;
         if(message.type==='FILL_ANNOUNCEMENT_PROPOSAL') {
           document.body.dataset.filledProposal=message.text;
           window.frames[0].document.querySelector('#editor1').textContent=message.text;
@@ -113,7 +114,7 @@ async function createPage(browser, subject, custom = false) {
         return {ok:true};
       }}
     };
-  });
+  },options);
   await page.addScriptTag({content:fs.readFileSync(path.join(__dirname,'../src/content.js'),'utf8')});
   await page.getByRole('button',{name:'編輯擬辦',exact:true}).click();
   await page.locator('#tycg-proposal-text').fill('校內公告後文存。');
@@ -168,5 +169,47 @@ test('one-click filing leaves classification selection to the user and defaults 
     assert.equal(await signer.locator('#no-meeting').isChecked(),true);
     assert.equal(await signer.locator('#decision-panel').getAttribute('data-opens'),'1');
     assert.equal(await signer.locator('#decision-panel').isVisible(),false);
+  } finally { await browser.close(); }
+});
+
+test('one-click filing stops promptly when the category window is closed without a choice',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  try {
+    const page=await createPage(browser,'校務重要事項通知');
+    await page.locator('#tycg-a11y-file').click();
+    await page.locator('#tycg-accessibility-status').filter({hasText:'案次號已填入 1'}).waitFor();
+    await page.frameLocator('#sign-frame').locator('#archive').evaluate(node=>{node.hidden=true;});
+    await page.locator('#tycg-accessibility-status').filter({hasText:'尚未選好分類號'}).waitFor({timeout:15000});
+    assert.equal(await page.locator('#tycg-a11y-file').isDisabled(),false);
+    assert.equal(await page.locator('body').getAttribute('data-filled-proposal'),null);
+  } finally { await browser.close(); }
+});
+
+test('one-click filing continues directly when a file number is already chosen',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  try {
+    const page=await createPage(browser,'校務重要事項通知');
+    const signer=page.frameLocator('#sign-frame');
+    await signer.locator('#sign').click();
+    await signer.locator('ol[id="檔號"] li').first().evaluate(node=>{node.textContent='115/112/3';});
+    await page.locator('#tycg-a11y-file').click();
+    await page.locator('#tycg-accessibility-status').filter({hasText:'完成簽辦'}).waitFor({timeout:15000});
+    assert.equal(await signer.locator('#archive').isVisible(),false);
+    assert.equal(await signer.locator('#case-no').inputValue(),'');
+    assert.equal(await signer.locator('ol[id="檔號"] li').first().textContent(),'115/112/3');
+    assert.equal(await signer.locator('#decision-summary').textContent(),'第二層決行');
+    assert.equal(await signer.locator('#memo').getAttribute('data-submitted'),null);
+  } finally { await browser.close(); }
+});
+
+test('one-click filing uses the decision level and case number from settings',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  try {
+    const page=await createPage(browser,'校務重要事項通知',false,{filingLevel:'3',filingCaseNo:'12'});
+    await page.locator('#tycg-a11y-file').click();
+    await page.locator('#tycg-accessibility-status').filter({hasText:'案次號已填入 12'}).waitFor();
+    const signer=page.frameLocator('#sign-frame');
+    assert.equal(await signer.locator('#case-no').inputValue(),'12');
+    assert.equal(await signer.locator('#decision-summary').textContent(),'第三層決行');
   } finally { await browser.close(); }
 });

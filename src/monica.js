@@ -91,7 +91,11 @@ function isCompleteMonicaHtml(text) {
       returned = !!result.ok;
       status.textContent = result.ok ? '已回傳公文頁，請核對並複製 HTML。' : result.error;
       if (!result.ok) armed = false;
-    } catch (error) { status.textContent = error.message; armed = false; }
+    } catch (error) {
+      status.textContent = /context invalidated/i.test(error.message)
+        ? '公文助手已更新，請先複製 Monica 的回覆，再重新整理此頁。' : error.message;
+      armed = false;
+    }
     finally { pending = false; back.disabled = returned; }
   };
   back.onclick = async () => {

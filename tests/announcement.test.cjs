@@ -19,7 +19,7 @@ test('document helper opens embedded announcement with current document and reta
         window.top.panelOptionMessages.push(message.type);
         return {ok:true};
       }},
-        storage:{local:{get:async()=>({announcementDraft:{title:'舊公文',html:'<p>舊内容</p>'}}),set:async()=>{}},
+        storage:{local:{get:async()=>({announcementDraft:{title:'舊公文',html:'<p>舊内容</p>'},archiveRootFolder:'D:\\公文'}),set:async()=>{}},
           sync: { get: async defaults => ({...defaults, ...window.top.panelOptions}), set: async values => {
             Object.assign(window.top.panelOptions, values);
             window.top.panelOptionListeners.forEach(listener => listener({panelVisibility:{newValue:values.panelVisibility}},'sync'));
@@ -29,17 +29,39 @@ test('document helper opens embedded announcement with current document and reta
     await page.route('https://edms.tycg.gov.tw/**', async route=>{
       const url=new URL(route.request().url());
       if(url.pathname.startsWith('/src/')) {
-        const name=path.basename(url.pathname);
+        const name=url.pathname.slice('/src/'.length);
         return route.fulfill({body:fs.readFileSync(path.resolve(__dirname,'../src',name)),contentType:(name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html')+'; charset=utf-8'});
       }
       return route.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><html lang="zh-Hant-TW"><meta charset="utf-8"><body><h1>公文處理</h1><p>主旨：研習公告</p><p>說明：</p><p>一、歡迎參加。</p><link rel="stylesheet" href="/src/content.css"><script src="/src/content.js"></script></body></html>'});
     });
+    let downloaded=false;
+    await page.route('http://127.0.0.1:17630/**',route=>route.fulfill({contentType:'application/json',headers:{'access-control-allow-origin':'*','access-control-allow-headers':'*'},
+      body:JSON.stringify({ok:true,folder:'D:\\公文\\測試',files:downloaded?[{name:'附件1.pdf',size:9,ext:'.pdf'}]:[]})}));
+    await page.exposeFunction('markDownloaded',()=>{downloaded=true;});
     await page.goto('https://edms.tycg.gov.tw/document');
+    await page.evaluate(()=>{
+      window.downloadRuns=0;
+      saveOriginalDocument=async()=>({successCount:1,totalCount:1,failedAttachments:[]});
+      runAttachmentDownloads=async()=>{window.downloadRuns++;await window.markDownloaded();return {successCount:1,totalCount:1,failedAttachments:[]};};
+    });
     await page.locator('#tycg-a11y-announcement').click({timeout:5000});
     const embedded=page.frameLocator('#tycg-announcement-dialog iframe');
     await embedded.locator('#status').filter({hasText:'已帶入目前公文'}).waitFor();
     assert.equal(await embedded.locator('#title').inputValue(),'研習公告');
     assert.match(await embedded.locator('#body').inputValue(),/歡迎參加/);
+    assert.equal(await embedded.locator('#title-choice').isVisible(),false);
+    // One press downloads the attachments and lists them, without the HTML dialog in between.
+    await embedded.locator('#archive-files label',{hasText:'附件1.pdf'}).waitFor();
+    assert.ok(await embedded.locator('#archive-files input').isChecked());
+    assert.equal(await page.evaluate(()=>window.downloadRuns),1);
+    assert.equal(await page.locator('#tycg-html-dialog').count(),0);
+    // The publish bar is on screen without scrolling and lists what would be sent.
+    const inView=await embedded.locator('#publish').evaluate(el=>{const r=el.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight&&document.elementFromPoint(r.left+5,r.top+5)===el;});
+    assert.ok(inView);
+    // Filing must not be offered before anything was published.
+    assert.equal(await embedded.locator('#post-publish-file').isVisible(),false);
+    await embedded.locator('#summary-attachments',{hasText:'1 個：附件1.pdf'}).waitFor();
+    assert.equal(await embedded.locator('#summary-title').textContent(),'研習公告');
     assert.equal((await page.evaluate(()=>window.createdTabs)).length,0);
     assert.equal(await embedded.locator('#site').inputValue(),'');
     assert.equal(await embedded.locator('#entry').inputValue(),'');
@@ -66,6 +88,14 @@ test('document helper opens embedded announcement with current document and reta
     await page.locator('#tycg-a11y-copy').click();
     await page.locator('#tycg-html-dialog [data-announcement]').click();
     assert.ok(await page.locator('#tycg-announcement-dialog').isVisible());
+    // The same HTML keeps unfinished edits; different HTML replaces them once confirmed.
+    assert.equal(await embedded.locator('#title').inputValue(),'編輯中的標題');
+    await page.locator('#tycg-announcement-dialog header button').click();
+    await page.evaluate(()=>showAnnouncementHtml('<h2>Monica 新版</h2>'));
+    page.once('dialog',dialog=>dialog.accept());
+    await page.locator('#tycg-html-dialog [data-announcement]').click();
+    await embedded.locator('#title').and(embedded.locator(':not(:focus)')).waitFor();
+    await page.frames().find(f=>f.url().includes('announcement.html')).waitForFunction(()=>document.getElementById('body').value.includes('Monica 新版'));
     assert.equal((await page.evaluate(()=>window.createdTabs)).length,0);
     await page.locator('#tycg-announcement-dialog header button').click();
     await page.getByRole('button',{name:'面板顯示設定'}).click();
@@ -102,6 +132,7 @@ test('announcement HTML checks and real DOM adapter preserve school choices and 
       window.chrome={storage:{local:{get:async()=>({}),set:async()=>{}}}};
     });
     await page.goto('file:///' + path.resolve(__dirname,'../src/announcement.html').replaceAll('\\','/'));
+    await page.evaluate(()=>{for(const node of document.querySelectorAll('details')) node.open=true;});
     await page.locator('#body').fill('公告內容\n\n一、第一點\n二、第二點');
     await page.locator('#prepare').click();
     assert.match(await page.locator('#source').inputValue(), /<ol><li>第一點<\/li><li>第二點<\/li><\/ol>/);
@@ -114,6 +145,16 @@ test('announcement HTML checks and real DOM adapter preserve school choices and 
     await page.locator('#body').fill('<h2>活動說明</h2><p>正文 <a href="https://example.org">活動報名表</a></p><table><tr><th scope="col">項目</th></tr><tr><td>內容</td></tr></table>');
     await page.locator('#prepare').click();
     assert.match(await page.locator('#status').textContent(),/結構檢查完成/);
+    const fixed=await page.evaluate(()=>{
+      applyDraft({title:'有關測試研習一案，請查照。',html:'<p>報名：https://forms.gle/abc 。<a href="https://example.org/x">https://example.org/x</a></p>'});
+      return {warnings:prepareHtml().warnings,html:document.getElementById('body').value,again:autoFixBareUrls()};
+    });
+    assert.deepEqual(fixed.warnings,[]);assert.equal(fixed.again,0);
+    assert.equal((fixed.html.match(/<a /g)||[]).length,2);assert.ok(!/>https?:/.test(fixed.html));
+    await page.evaluate(()=>applyDraft({title:'有關本市教師測試研習一案，請查照。',html:'<p>內容</p>'}));
+    assert.equal(await page.locator('#title').inputValue(),'本市教師測試研習');
+    await page.locator('#title-toggle').click();
+    assert.equal(await page.locator('#title').inputValue(),'有關本市教師測試研習一案，請查照。');
     await page.setViewportSize({width:390,height:844});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth));
     await page.setViewportSize({width:1100,height:1000});

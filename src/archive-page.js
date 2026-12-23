@@ -65,15 +65,20 @@ function archivePageAction(action, item = {}) {
     const menu = [...document.querySelectorAll('[id$="_RadMenu_Top"] .rmRootGroup > .rmItem > .rmRootLink')]
       .filter(node => label(node) === '傳送歸檔' && usable(node));
     const tree = document.querySelector('div.RadTreeView[id$="RadTreeView_SignMemo"]');
+    // A deputy signs as 教務主任甲(代理：校長乙), while the list names 乙, whose authority was used.
+    const compact = node => String(node?.textContent ?? '').replace(/\s+/g, '');
+    const deputyOf = name => name.match(/^[^()（）]+[(（]代理[:：]([^()（）]+)[)）]$/)?.[1];
     const branches = [...(tree?.querySelectorAll('li') || [])].filter(branch => {
-      const actor = label(branch.querySelector(':scope > div .rtText'));
+      const signer = compact(branch.querySelector(':scope > div .rtText'));
+      const actor = deputyOf(signer) || signer;
       const details = [...branch.querySelectorAll(':scope > ul > li > div .rtText')].map(label);
-      return actor.endsWith(item.actor) && details.includes(item.date);
+      return Boolean(item.actor) && actor.endsWith(item.actor.replace(/\s+/g, '')) && details.includes(item.date);
     });
     if (!tree?.querySelector('li')) return { documentNo, ready: false };
     const details = branches.length === 1
       ? [...branches[0].querySelectorAll(':scope > ul > li > div .rtText')].map(label)
       : [];
+    const signer = branches.length === 1 ? compact(branches[0].querySelector(':scope > div .rtText')) : '';
     const opinions = details.filter(text => text && !/^\d{2,3}\/\d{1,2}\/\d{1,2}(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$/.test(text));
     const opinion = opinions.join('／');
     let reason;
@@ -82,7 +87,7 @@ function archivePageAction(action, item = {}) {
     else if (!opinion) reason = '決行紀錄沒有批示意見';
     const qualified = !reason;
     return {
-      documentNo, ready: true, qualified, opinion, reason,
+      documentNo, ready: true, qualified, opinion, reason, deputy: deputyOf(signer) ? signer : undefined,
       clicked: action === 'open-transfer' && qualified && click(menu[0])
     };
   }

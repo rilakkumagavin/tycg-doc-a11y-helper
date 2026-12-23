@@ -96,8 +96,8 @@ class TitleTests(unittest.TestCase):
         self.assertEqual(module.description_from_document(text.replace('.pdf）', '.pdf、X_ATTCH18.pdf）'), 'X_ATTCH17.pdf'), '')
 
     def test_document_description_requires_exact_single_attachment(self):
-        text = '附件：如說明三 (000000000A_1150000102_ATTACH1.pdf)\n主旨：徵稿\n三、詳細徵稿主題及投稿資訊如附件。\n正本：各校'
-        filename = '000000000A_1150000102_ATTACH1.pdf'
+        text = '附件：如說明三 (EXAMPLEORG01_1150000107_ATTACH1.pdf)\n主旨：徵稿\n三、詳細徵稿主題及投稿資訊如附件。\n正本：各校'
+        filename = 'EXAMPLEORG01_1150000107_ATTACH1.pdf'
         self.assertEqual(module.description_from_document(text, filename), '詳細徵稿主題及投稿資訊')
         self.assertEqual(module.description_from_document(text, 'other.pdf'), '')
         self.assertEqual(module.description_from_document(text.replace('.pdf)', '.pdf、other.pdf)'), filename), '')

@@ -4,6 +4,8 @@ const DEFAULT_OPTIONS = {
   attachmentPrefix: "附件",
   overwriteExisting: false,
   askWhereToSave: false,
+  filingLevel: "2",
+  filingCaseNo: "1",
   panelVisibility: {}
 };
 
@@ -22,6 +24,8 @@ form.addEventListener("submit", async (event) => {
     attachmentPrefix: form.attachmentPrefix.value.trim() || DEFAULT_OPTIONS.attachmentPrefix,
     overwriteExisting: form.overwriteExisting.checked,
     askWhereToSave: form.askWhereToSave.checked,
+    filingLevel: form.filingLevel.value,
+    filingCaseNo: form.filingCaseNo.value.trim() || DEFAULT_OPTIONS.filingCaseNo,
     panelVisibility: Object.fromEntries([...visibilityInputs].map(input => [input.name, input.checked]))
   };
 
@@ -36,5 +40,7 @@ async function load() {
   form.attachmentPrefix.value = options.attachmentPrefix;
   form.overwriteExisting.checked = Boolean(options.overwriteExisting);
   form.askWhereToSave.checked = Boolean(options.askWhereToSave);
+  form.filingLevel.value = options.filingLevel;
+  form.filingCaseNo.value = options.filingCaseNo;
   visibilityInputs.forEach(input => { input.checked = options.panelVisibility?.[input.name] !== false; });
 }

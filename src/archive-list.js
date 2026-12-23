@@ -89,7 +89,7 @@
       }
       line.append(`${item.id}　${item.subject}`);
       if (item.opinion) {
-        line.append(`　｜${item.actor}「`);
+        line.append(`　｜${item.deputy || item.actor}「`);
         if (!/^如擬[。．.]?$/.test(item.opinion)) line.append(item.opinion);
         else {
           const highlight = element('mark', item.opinion);

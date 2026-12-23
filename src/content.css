@@ -112,6 +112,7 @@
   white-space: nowrap;
 }
 #tycg-accessibility-panel .tycg-a11y-extra-actions { border-top: 1px solid #e4ede7; padding-top: 9px; }
+#tycg-accessibility-panel #tycg-a11y-leave-pdf { grid-column: 1 / -1; }
 #tycg-accessibility-panel .tycg-a11y-row[hidden],
 #tycg-accessibility-panel .tycg-a11y-row button[hidden] { display: none; }
 #tycg-accessibility-panel #tycg-a11y-panel-options {
@@ -442,17 +443,43 @@
   font-weight: 700;
 }
 #tycg-calendar-dialog {
-  width: min(30rem, 90vw);
+  width: min(36rem, 94vw);
   box-sizing: border-box;
-  max-height: 90vh;
+  max-height: 92vh;
   overflow: auto;
   border: 1px solid #c5d6cc;
   border-radius: 14px;
-  padding: 20px;
+  padding: 18px 20px;
+  background: #ffffff;
+  color: #18221d;
   box-shadow: 0 18px 48px rgba(15, 36, 25, .24);
-  font-family: system-ui, "Noto Sans TC", sans-serif;
+  font: 14px/1.5 system-ui, "Noto Sans TC", sans-serif;
 }
-#tycg-calendar-dialog label { display: grid; gap: .3rem; margin-block: .75rem; font-weight: 700; font-size: 14px; }
+#tycg-calendar-dialog::backdrop { background: rgba(16, 30, 23, .48); backdrop-filter: blur(2px); }
+#tycg-calendar-dialog [hidden] { display: none !important; }
+#tycg-calendar-dialog header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 10px; border-bottom: 1px solid #e1ebe5; margin-bottom: 12px; }
+#tycg-calendar-dialog h2 { font-size: 19px; font-weight: 800; color: #1b6f45; margin: 0; }
+#tycg-calendar-dialog p { margin: 8px 0; color: #526159; font-size: 13px; }
+#tycg-calendar-dialog p[data-hint] { color: #1b6f45; font-weight: 700; }
+#tycg-calendar-dialog label { display: grid; gap: 4px; margin: 10px 0; font-weight: 700; }
+#tycg-calendar-dialog label.inline { display: flex; align-items: center; gap: 8px; }
+#tycg-calendar-dialog .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+#tycg-calendar-dialog .row label { margin: 4px 0; min-width: 0; }
 #tycg-calendar-dialog input, #tycg-calendar-dialog textarea {
-  font: inherit; min-width: 0; padding: 8px 10px; border: 1px solid #b4c6bc; border-radius: 8px;
+  box-sizing: border-box; width: 100%; font: inherit; font-weight: 400; min-width: 0; padding: 8px 10px;
+  background: #ffffff; color: #18221d; border: 1px solid #b4c6bc; border-radius: 8px;
 }
+#tycg-calendar-dialog textarea { resize: vertical; }
+#tycg-calendar-dialog input[type="radio"], #tycg-calendar-dialog input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 2px 0 0; padding: 0; accent-color: #1b6f45; }
+#tycg-calendar-dialog fieldset { margin: 0; padding: 6px 12px; max-height: 32vh; overflow: auto; border: 1px solid #d5e0da; border-radius: 10px; background: #f7faf8; }
+#tycg-calendar-dialog legend { padding: 0 6px; font-weight: 700; color: #1b6f45; }
+#tycg-calendar-dialog fieldset label { display: flex; align-items: flex-start; gap: 10px; margin: 6px 0; cursor: pointer; }
+#tycg-calendar-dialog fieldset small { display: block; font-size: 12.5px; font-weight: 400; color: #526159; }
+#tycg-calendar-dialog footer { display: flex; gap: 10px; }
+#tycg-calendar-dialog button {
+  min-height: 38px; padding: 6px 16px; border: 1px solid #9ec4b0; border-radius: 8px;
+  background: #ffffff; color: #1b6f45; font: inherit; font-weight: 700; cursor: pointer;
+}
+#tycg-calendar-dialog button[type="submit"] { background: #1b6f45; border-color: #1b6f45; color: #ffffff; }
+#tycg-calendar-dialog button:hover { filter: brightness(.95); }
+#tycg-calendar-dialog :focus-visible { outline: 3px solid #f0a800; outline-offset: 2px; }

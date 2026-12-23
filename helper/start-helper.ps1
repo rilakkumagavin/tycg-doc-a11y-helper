@@ -50,21 +50,89 @@ function Safe-FileName {
   return (-join $chars).Trim()
 }
 
+function Invoke-LocalOcr {
+  param(
+    [string]$Path,
+    [int]$MaxPages = 1
+  )
+  $ocrScript = Join-Path $PSScriptRoot 'ocr-image.ps1'
+  if (!(Test-Path -LiteralPath $ocrScript)) {
+    return @{ ok = $false; error = '找不到 ocr-image.ps1' }
+  }
+  $tmpJson = Join-Path ([System.IO.Path]::GetTempPath()) ("qingxi_ocr_out_" + [guid]::NewGuid().ToString('N') + ".json")
+  try {
+    $raw = & powershell -NoProfile -ExecutionPolicy Bypass -File $ocrScript -Path $Path -MaxPages $MaxPages -OutJson $tmpJson 2>&1 | Out-String
+    if (Test-Path -LiteralPath $tmpJson -PathType Leaf) {
+      $jsonText = [System.IO.File]::ReadAllText($tmpJson, [System.Text.Encoding]::UTF8)
+      $parsed = $jsonText | ConvertFrom-Json
+      if ($parsed) { return $parsed }
+    }
+    return @{ ok = $false; error = ("OCR 執行失敗：" + $raw.Trim()) }
+  } finally {
+    Remove-Item -LiteralPath $tmpJson -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Select-OcrTitle {
+  param([object[]]$Lines)
+  $cleaned = @()
+  foreach ($rawLine in @($Lines)) {
+    $line = ([string]$rawLine -replace '\s+', ' ').Trim()
+    $line = ($line -replace '^[0-9０-９一二三四五六七八九十]+[、.．\s]+', '').Trim()
+    $line = ($line -replace '[：:]\s*$', '').Trim()
+    if ($line) { $cleaned += $line }
+  }
+  $skipNoise = '^(https?://|www\.|[a-z0-9.-]+\.(com|org|edu|gov|tw)\b|\d{2,4}[/\-年]\d{1,2}|第?\d+頁|Tel|FAX|電話|地址|時間|地點|worldwide|overview|events|filter|register|submit|apple events)$'
+  # Pass 1: prefer clean Traditional Chinese heading lines (>= 3 CJK chars)
+  for ($i = 0; $i -lt $cleaned.Count; $i++) {
+    $line = $cleaned[$i]
+    if ($line.Length -lt 4 -or $line.Length -gt 60) { continue }
+    if ($line -match $skipNoise) { continue }
+    if ($line -match '[\u4e00-\u9fff]{3,}' -and $line -notmatch '[•·｜|]{2,}') {
+      if ($i -gt 0 -and $cleaned[$i - 1] -match '^[A-Za-z][A-Za-z0-9\s\-&]{5,35}$' -and $cleaned[$i - 1] -notmatch $skipNoise) {
+        $joined = ($cleaned[$i - 1] + ' ' + $line).Trim()
+        if ($joined.Length -le 45) { return $joined }
+      }
+      return $line.Substring(0, [Math]::Min($line.Length, 40)).Trim()
+    }
+  }
+  # Pass 2: fallback to meaningful English title (>= 8 chars)
+  foreach ($line in $cleaned) {
+    if ($line.Length -lt 8 -or $line.Length -gt 50) { continue }
+    if ($line -match $skipNoise) { continue }
+    if ($line -match '[A-Za-z]{4,}') {
+      return $line.Substring(0, [Math]::Min($line.Length, 40)).Trim()
+    }
+  }
+  return ''
+}
+
 function Rename-ContentAttachment {
   param([string]$Path)
   $name = [IO.Path]::GetFileName($Path)
-  if ($name -match '本文原檔|_print\.|_無障礙\.|_轉檔結果\.') { return $Path }
+  if ($name -match '本文原檔|_print\.|_無障礙\.|_轉檔結果\.|_公假\.pdf$') { return $Path }
   $extension = [IO.Path]::GetExtension($name).TrimStart('.').ToLowerInvariant()
   $attachmentNumber = ''
   if ($name -match '(?i)(?:ATT(?:A)?CH|附件)(\d+)') { $attachmentNumber = $Matches[1] }
   $groupPrefix = ''
   if ($name -match '^((?:來文|併辦|併案)\d+_\d+_)') { $groupPrefix = $Matches[1] }
   try {
-    $pythonPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'runtime\python.exe'
-    if (!(Test-Path -LiteralPath $pythonPath)) { throw '請執行安裝包的修復入口，補齊 PDF 元件' }
-    $result = (& $pythonPath (Join-Path $PSScriptRoot 'attachment-title.py') $Path 2>$null) | ConvertFrom-Json
-    if (!$result.title) { throw $result.error }
-    $newName = Safe-FileName ("{0}附件{1}_{2}.{3}" -f $groupPrefix, $attachmentNumber, $result.title, $extension)
+    $title = ''
+    if ($extension -notin @('jpg','jpeg','png','bmp','gif','webp')) {
+      $pythonPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'runtime\python.exe'
+      if (Test-Path -LiteralPath $pythonPath) {
+        $result = (& $pythonPath (Join-Path $PSScriptRoot 'attachment-title.py') $Path 2>$null) | ConvertFrom-Json
+        if ($result -and $result.title) { $title = [string]$result.title }
+      }
+    }
+    if (!$title -and $extension -in @('jpg','jpeg','png','bmp','gif','webp','pdf')) {
+      $ocr = Invoke-LocalOcr -Path $Path -MaxPages 1
+      if ($ocr -and $ocr.ok -and $ocr.lines) {
+        $title = Select-OcrTitle -Lines $ocr.lines
+      }
+    }
+    if (!$title) { throw 'no title extracted' }
+    $newName = Safe-FileName ("{0}附件{1}_{2}.{3}" -f $groupPrefix, $attachmentNumber, $title, $extension)
     if ($name -eq $newName) { return $Path }
     $destination = Join-Path ([IO.Path]::GetDirectoryName($Path)) $newName
     $suffix = 1
@@ -96,6 +164,63 @@ function Start-OfficeConversion {
   } catch {
     [IO.File]::WriteAllText($report, ('轉檔啟動失敗，原檔已保留。請執行安裝包修復。' + $_.Exception.Message), [Text.UTF8Encoding]::new($true))
   }
+}
+
+function Get-AttachmentNumber {
+  param([string]$Name)
+  if ($Name -match '(?i)(?:ATT(?:A)?CH|附件)(\d+)') { return $Matches[1] }
+  return ''
+}
+
+function Get-SourcePrefix {
+  param([string]$Name)
+  if ($Name -match '^((?:來文|併辦|併案)\d+_\d+_)') { return $Matches[1] }
+  return ''
+}
+
+# Returns the path of a file already saved with the same content for the same attachment.
+function Find-SavedCopy {
+  param([string]$Folder, [string]$Filename, [string]$Path)
+  $extension = [IO.Path]::GetExtension($Filename).ToLowerInvariant()
+  $length = (Get-Item -LiteralPath $Path).Length
+  $hash = $null
+  $isOriginal = $Filename -match '本文原檔'
+  $number = Get-AttachmentNumber $Filename
+  $prefix = Get-SourcePrefix $Filename
+  foreach ($file in @(Get-ChildItem -LiteralPath $Folder -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+    if ($file.FullName -eq $Path -or $file.Length -ne $length -or $file.Extension.ToLowerInvariant() -ne $extension) { continue }
+    if ($file.Name -match '_舊版\d') { continue }
+    if ($isOriginal -or $file.Name -match '本文原檔') {
+      if ($file.Name -ne $Filename) { continue }
+    } else {
+      if ((Get-SourcePrefix $file.Name) -ne $prefix) { continue }
+      $otherNumber = Get-AttachmentNumber $file.Name
+      if ($number -and $otherNumber -and $number -ne $otherNumber) { continue }
+    }
+    # Download again when an earlier conversion did not finish, so that it is retried.
+    if ($extension -in @('.doc','.docx','.xls','.xlsx') -and !(Test-Path -LiteralPath ([IO.Path]::ChangeExtension($file.FullName, '.pdf')))) { continue }
+    if (!$hash) { $hash = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
+    if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -eq $hash) { return $file.FullName }
+  }
+  return ''
+}
+
+# Moves a file that is about to be replaced aside, because the user may have edited it.
+function Save-PreviousVersion {
+  param([string]$Target, [string]$Incoming = '')
+  if (!(Test-Path -LiteralPath $Target -PathType Leaf)) { return }
+  if ($Incoming -and (Get-FileHash -LiteralPath $Target -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $Incoming -Algorithm SHA256).Hash) { return }
+  $base = '{0}_舊版{1}' -f [IO.Path]::GetFileNameWithoutExtension($Target), (Get-Date -Format 'MMdd-HHmmss')
+  $extension = [IO.Path]::GetExtension($Target)
+  $folder = [IO.Path]::GetDirectoryName($Target)
+  $previous = Join-Path $folder ($base + $extension)
+  $index = 1
+  while (Test-Path -LiteralPath $previous) {
+    $previous = Join-Path $folder ('{0} ({1}){2}' -f $base, $index, $extension)
+    $index++
+  }
+  Move-Item -LiteralPath $Target -Destination $previous -ErrorAction Stop
+  Write-HelperLog ("kept previous version {0}" -f $previous)
 }
 
 function Test-ExpectedFile {
@@ -224,7 +349,7 @@ while ($listener.IsListening) {
 
     switch ($context.Request.Url.AbsolutePath) {
       "/ping" {
-        Send-Json $context @{ ok = $true; status = "ready"; version = "0.9.0"; folderPickerProtocol = 2; folderPickerOpen = [bool]$folderJob }
+        Send-Json $context @{ ok = $true; status = "ready"; version = "0.9.0"; folderPickerProtocol = 2; keepsPreviousVersions = $true; folderPickerOpen = [bool]$folderJob }
       }
       "/folder-picker/status" {
         $ticket = [string](Read-BodyJson $context.Request).ticket
@@ -306,7 +431,11 @@ while ($listener.IsListening) {
           New-Item -ItemType Directory -Path $targetFolder -Force | Out-Null
         }
         $target = Join-Path $targetFolder $filename
-        [System.IO.File]::WriteAllText($target, [string]$data.content, [System.Text.UTF8Encoding]::new($false))
+        $encoding = [System.Text.UTF8Encoding]::new($false)
+        if (!(Test-Path -LiteralPath $target -PathType Leaf) -or [System.IO.File]::ReadAllText($target, $encoding) -cne [string]$data.content) {
+          Save-PreviousVersion $target
+          [System.IO.File]::WriteAllText($target, [string]$data.content, $encoding)
+        }
         Write-HelperLog ("write-text {0}" -f $target)
         Send-Json $context @{ ok = $true; path = $target }
       }
@@ -319,14 +448,31 @@ while ($listener.IsListening) {
         }
         $target = Join-Path $targetFolder $filename
         $bytes = [System.Convert]::FromBase64String([string]$data.base64)
-        [System.IO.File]::WriteAllBytes($target, $bytes)
-        if (!(Test-ExpectedFile -Path $target -Name $filename)) {
-          Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
-          Write-HelperLog ("write-base64 invalid {0}" -f $target)
-          Send-Json $context @{ ok = $false; error = "Captured file is incomplete or has unexpected type"; path = $target }
-          continue
+        $incoming = Join-Path $targetFolder ("_tmp_save_" + [guid]::NewGuid().ToString('N') + ".part")
+        try {
+          [System.IO.File]::WriteAllBytes($incoming, $bytes)
+          if (!(Test-ExpectedFile -Path $incoming -Name $filename)) {
+            Write-HelperLog ("write-base64 invalid {0}" -f $target)
+            Send-Json $context @{ ok = $false; error = "Captured file is incomplete or has unexpected type"; path = $target }
+            continue
+          }
+          if ($data.skipRename) {
+            Move-Item -LiteralPath $incoming -Destination $target -Force -ErrorAction Stop
+          } else {
+            $saved = Find-SavedCopy -Folder $targetFolder -Filename $filename -Path $incoming
+            if ($saved) {
+              Remove-Item -LiteralPath $incoming -Force
+              Write-HelperLog ("already saved {0}" -f $saved)
+              Send-Json $context @{ ok = $true; path = $saved; unchanged = $true }
+              continue
+            }
+            Save-PreviousVersion $target $incoming
+            Move-Item -LiteralPath $incoming -Destination $target -Force -ErrorAction Stop
+            $target = Rename-ContentAttachment $target
+          }
+        } finally {
+          Remove-Item -LiteralPath $incoming -Force -ErrorAction SilentlyContinue
         }
-        $target = Rename-ContentAttachment $target
         Start-OfficeConversion $target
         Write-HelperLog ("write-base64 {0}" -f $target)
         Send-Json $context @{ ok = $true; path = $target }
@@ -360,7 +506,9 @@ while ($listener.IsListening) {
           } while (Test-Path -LiteralPath $target)
         }
         Move-Item -LiteralPath $source -Destination $target
-        $target = Rename-ContentAttachment $target
+        if (!$data.skipRename) {
+          $target = Rename-ContentAttachment $target
+        }
         Start-OfficeConversion $target
         Write-HelperLog ("move-file {0} -> {1}" -f $source, $target)
         Send-Json $context @{ ok = $true; path = $target }
@@ -385,9 +533,18 @@ while ($listener.IsListening) {
         $folder = [string]$data.folder
         $rootFolder = [string]$data.rootFolder
         $docNo = ([string]$data.documentNo) -replace '[^0-9A-Za-z_-]', ''
+        $tail = [string]$data.folderTail
         $resolved = $null
         if ($folder -and (Test-Path -LiteralPath $folder -PathType Container)) {
           $resolved = [IO.Path]::GetFullPath($folder)
+        } elseif ($tail) {
+          if ($docNo -and $rootFolder -and (Test-Path -LiteralPath $rootFolder -PathType Container)) {
+            $match = Get-ChildItem -LiteralPath $rootFolder -Directory -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -match '^\d{7}-' -and [string]::Equals($_.Name.Substring(8), $tail, [StringComparison]::OrdinalIgnoreCase) } |
+              Sort-Object Name -Descending |
+              Select-Object -First 1
+            if ($match) { $resolved = $match.FullName }
+          }
         } elseif ($rootFolder -and $docNo -and (Test-Path -LiteralPath $rootFolder -PathType Container)) {
           $match = Get-ChildItem -LiteralPath $rootFolder -Directory -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -like "*$docNo*" } |
@@ -396,13 +553,13 @@ while ($listener.IsListening) {
           if ($match) { $resolved = $match.FullName }
         }
         if (!$resolved) {
-          Send-Json $context @{ ok = $true; folder = ""; files = @() }
+          Send-Json $context @{ ok = $true; folder = ""; files = @(); reuse = $true }
           continue
         }
         $items = @(Get-ChildItem -LiteralPath $resolved -File -ErrorAction SilentlyContinue |
           Sort-Object Name |
           ForEach-Object { @{ name = $_.Name; size = [int64]$_.Length; ext = $_.Extension.ToLowerInvariant() } })
-        Send-Json $context @{ ok = $true; folder = $resolved; files = $items }
+        Send-Json $context @{ ok = $true; folder = $resolved; files = $items; reuse = $true }
       }
       "/read-file-base64" {
         $data = Read-BodyJson $context.Request
@@ -447,7 +604,7 @@ while ($listener.IsListening) {
             }
           }
           if ($inputPaths.Count -eq 0) {
-            $originals = @(Get-ChildItem -LiteralPath $folderFull -File -Filter '*本文原檔*.pdf' -ErrorAction SilentlyContinue | Sort-Object Name)
+            $originals = @(Get-ChildItem -LiteralPath $folderFull -File -Filter '*本文原檔*.pdf' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch '_舊版\d' } | Sort-Object Name)
             foreach ($f in $originals) { $inputPaths += $f.FullName }
           }
           if ($data.extraBase64) {
@@ -485,6 +642,42 @@ while ($listener.IsListening) {
           foreach ($tmp in $tempFiles) {
             Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
           }
+        }
+      }
+      "/ocr-file" {
+        $data = Read-BodyJson $context.Request
+        $maxPages = if ($data.maxPages) { [Math]::Min(5, [Math]::Max(1, [int]$data.maxPages)) } else { 2 }
+        $tempPath = $null
+        try {
+          $targetPath = $null
+          if ($data.base64) {
+            $safeName = Safe-FileName ([string]($data.filename))
+            $ext = [System.IO.Path]::GetExtension($safeName)
+            if (!$ext) { $ext = ".png" }
+            $tempPath = Join-Path ([System.IO.Path]::GetTempPath()) ("qingxi_ocr_" + [guid]::NewGuid().ToString('N') + $ext)
+            [System.IO.File]::WriteAllBytes($tempPath, [System.Convert]::FromBase64String([string]$data.base64))
+            $targetPath = $tempPath
+          } elseif ($data.folder -and $data.filename) {
+            $folderFull = [IO.Path]::GetFullPath([string]$data.folder)
+            $safeName = Safe-FileName ([string]$data.filename)
+            $candidate = [IO.Path]::GetFullPath((Join-Path $folderFull $safeName))
+            if ($candidate.StartsWith($folderFull, [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+              $targetPath = $candidate
+            }
+          }
+          if (!$targetPath) {
+            Send-Json $context @{ ok = $false; error = "找不到要辨識的圖片或 PDF 檔案。" }
+            continue
+          }
+          $ocr = Invoke-LocalOcr -Path $targetPath -MaxPages $maxPages
+          if (!$ocr -or !$ocr.ok) {
+            Send-Json $context @{ ok = $false; error = $(if ($ocr -and $ocr.error) { [string]$ocr.error } else { "本機 OCR 辨識失敗" }) }
+            continue
+          }
+          Write-HelperLog ("ocr-file {0} ({1} lines)" -f $targetPath, @($ocr.lines).Count)
+          Send-Json $context @{ ok = $true; language = $ocr.language; lines = @($ocr.lines); text = [string]$ocr.text }
+        } finally {
+          if ($tempPath) { Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue }
         }
       }
       default {

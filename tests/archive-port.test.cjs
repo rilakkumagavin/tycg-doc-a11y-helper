@@ -27,7 +27,15 @@ for (const channel of ['msedge', 'chromium']) {
       assert.equal(await worker.evaluate(() => chrome.runtime.getManifest().version),'0.10.23');
     } finally { await previous.close(); }
     assert.equal(manifest.background.service_worker, 'src/worker-' + manifest.version + '.js');
-    for (const name of fs.readdirSync(path.join(source,'src'))) fs.copyFileSync(path.join(source,'src',name),path.join(ext,'src',name));
+    // Copied by hand: fs.cpSync ended Node without any output here.
+    for (const name of fs.readdirSync(path.join(source,'src'),{recursive:true})) {
+      const from = path.join(source,'src',name), to = path.join(ext,'src',name);
+      if (fs.statSync(from).isDirectory()) fs.mkdirSync(to,{recursive:true});
+      else fs.copyFileSync(from,to);
+    }
+    // Chrome refuses the whole extension when an icon named in the manifest is missing.
+    fs.mkdirSync(path.join(ext,'icons'));
+    for (const icon of Object.values(manifest.icons || {})) fs.copyFileSync(path.join(source,icon),path.join(ext,icon));
     fs.copyFileSync(path.join(source,'manifest.json'),path.join(ext,'manifest.json'));
     // Force the Port path without the old listener on Edge.
     if (channel === 'msedge' && !process.env.QX_EXTENSION) {

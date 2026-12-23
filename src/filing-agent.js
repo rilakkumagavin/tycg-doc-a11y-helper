@@ -117,8 +117,12 @@ function filingPageAction(action, payload = {}) {
       return matches.find(item => item.matches('button, a, input, [role="button"], [role="option"], [onclick]'))
         || matches.find(item => !matches.some(child => child !== item && item.contains(child)));
     };
-    const second = /^(?:第)?[二2２]層(?:決行)?$/;
-    const level = /^(?:第)?[一二三四1234１２３４]層(?:決行)?$/;
+    const level = {1:'一', 2:'二', 3:'三', 4:'四'}[payload.level] ? Number(payload.level) : 2;
+    const levelName = '一二三四'[level - 1];
+    const digits = `[${levelName}${level}${'１２３４'[level - 1]}]`;
+    const wanted = new RegExp(`^(?:第)?${digits}層(?:決行)?$`);
+    const appliedText = new RegExp(`第\\s*${digits}\\s*層\\s*決行`);
+    const anyLevel = /^(?:第)?[一二三四1234１２３４]層(?:決行)?$/;
     let dialog = null;
     let done = null;
     for (const item of candidates.filter(item => label(item) === '完成').reverse()) {
@@ -136,11 +140,11 @@ function filingPageAction(action, payload = {}) {
     const wait = (error, nextPhase) => ({ok:false, retry:true, error, nextPhase});
     const summary = document.getElementById('decisivenss');
     const applied = () => summary
-      ? visible(summary) && /第\s*[二2２]\s*層\s*決行/.test(summary.innerText)
-      : memoOpen && /第\s*[二2２]\s*層\s*決行/.test(document.body.innerText);
+      ? visible(summary) && appliedText.test(summary.innerText)
+      : memoOpen && appliedText.test(document.body.innerText);
     if (phase === 'verify') {
       if (!dialog && applied()) return {ok:true, didAction:true};
-      return wait('便簽尚未顯示第二層決行。');
+      return wait(`便簽尚未顯示第${levelName}層決行。`);
     }
     if (!dialog) {
       if (phase === 'open' && applied()) return {ok:true, didAction:true};
@@ -153,8 +157,8 @@ function filingPageAction(action, payload = {}) {
     const widget = dialog.querySelector('#decisionSelector-button');
     if (widget) {
       const select = dialog.querySelector('select#decisionSelector');
-      const option = [...(select?.options || [])].find(item => !item.disabled && second.test(label(item)));
-      if (!option) return wait('找不到可設定的第二層決行選項。');
+      const option = [...(select?.options || [])].find(item => !item.disabled && wanted.test(label(item)));
+      if (!option) return wait(`找不到可設定的第${levelName}層決行選項。`);
 
       // Use the widget's keyboard navigation so it runs its own change handlers.
       const key = (name, keyCode) => {
@@ -171,35 +175,35 @@ function filingPageAction(action, payload = {}) {
         key('Escape', 27);
       }
       const displayed = widget.querySelector('.ui-selectmenu-text');
-      if (select.value !== option.value || !displayed || !second.test(label(displayed))) {
-        return wait('決行選單尚未切換到第二層。');
+      if (select.value !== option.value || !displayed || !wanted.test(label(displayed))) {
+        return wait(`決行選單尚未切換到第${levelName}層。`);
       }
       done.click();
       return wait('等待便簽套用決行層級。', 'verify');
     }
 
-    const select = [...dialog.querySelectorAll('select')].find(item => visible(item) && [...item.options].some(option => second.test(option.text.replace(/\s/g, ''))));
+    const select = [...dialog.querySelectorAll('select')].find(item => visible(item) && [...item.options].some(option => wanted.test(option.text.replace(/\s/g, ''))));
     if (select) {
-      const option = [...select.options].find(item => second.test(item.text.replace(/\s/g, '')));
+      const option = [...select.options].find(item => wanted.test(item.text.replace(/\s/g, '')));
       select.value = option.value;
       select.dispatchEvent(new Event('input', {bubbles:true}));
       select.dispatchEvent(new Event('change', {bubbles:true}));
-      if (select.value !== option.value) return wait('第二層決行未被選取。');
+      if (select.value !== option.value) return wait(`第${levelName}層決行未被選取。`);
     } else {
       const local = candidates.filter(item => dialog.contains(item));
       const options = candidates.filter(item => item.matches('li, [role="option"]') || item.closest('[role="listbox"], ul, .menu, .dropdown-menu'));
-      const choice = phase === 'options' && pick(options, second);
-      const combo = local.find(item => item.matches('[role="combobox"], [aria-haspopup="listbox"], .k-dropdown, .ui.selection.dropdown, .select2-selection')) || pick(local, level);
+      const choice = phase === 'options' && pick(options, wanted);
+      const combo = local.find(item => item.matches('[role="combobox"], [aria-haspopup="listbox"], .k-dropdown, .ui.selection.dropdown, .select2-selection')) || pick(local, anyLevel);
       if (choice) {
         choice.click();
-        return wait('等待下拉選單顯示第二層決行。', 'selected');
+        return wait(`等待下拉選單顯示第${levelName}層決行。`, 'selected');
       }
       if (!combo) return wait('找不到決行層級下拉選單。');
-      const displayedLevel = pick([combo, ...local.filter(item => combo.contains(item))], level);
-      if (!displayedLevel || !second.test(label(displayedLevel))) {
-        if (phase === 'options' || phase === 'selected') return wait('下拉選單尚未選到第二層決行。');
+      const displayedLevel = pick([combo, ...local.filter(item => combo.contains(item))], anyLevel);
+      if (!displayedLevel || !wanted.test(label(displayedLevel))) {
+        if (phase === 'options' || phase === 'selected') return wait(`下拉選單尚未選到第${levelName}層決行。`);
         combo.click();
-        return wait('等候第二層決行選項出現。', 'options');
+        return wait(`等候第${levelName}層決行選項出現。`, 'options');
       }
     }
     done.click();

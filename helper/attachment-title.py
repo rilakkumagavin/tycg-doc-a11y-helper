@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 from pypdf import PdfReader
 
 
-TITLE_END = re.compile(r'(實施計畫|研習計畫|實施辦法|競賽辦法|簡章|申請表|調查表|檢核表|確認表|確認單|紀錄單|初驗紀錄|清冊|名冊|名單|核定表|數量表|彙整表|概算表|結算表|明細表|一覽表|成果報告|操作手冊|使用手冊|會議議程|採購需求規格(?:[（(]草案[）)])?|查詢方式|說明會|啟動會議|說明會簡報|培訓.*課程|培訓說明|時數管理)$')
+TITLE_END = re.compile(r'(實施計畫|研習計畫|實施辦法|競賽辦法|簡章|申請表|調查表|檢核表|確認表|確認單|紀錄單|初驗紀錄|清冊|名冊|名單|核定表|數量表|金額表|彙整表|概算表|結算表|明細表|一覽表|統計表|分配表|配置表|對照表|資料表|登帳資料|清單|成果報告|操作手冊|使用手冊|會議議程|採購需求規格(?:[（(]草案[）)])?|查詢方式|說明會|啟動會議|說明會簡報|培訓.*課程|培訓說明|時數管理)$')
 
 
 def heading_line(line):
@@ -34,7 +34,8 @@ def extract_title(text):
             prior = lines[index - 1]
             if (heading_line(prior) and not TITLE_END.search(prior)
                     and not re.search(r'(教育署|教育局|學校|大學|辦公室|基金會)$', prior)
-                    and (re.search(r'[」）)]$', prior) or re.search(r'(國民中小學|競賽|研習|工作坊)$', prior))
+                    and (re.search(r'[」）)]$', prior) or re.search(r'(國民中小學|競賽|研習|工作坊|更新|採購|補助|建置|設備|計畫)$', prior)
+                         or re.match(r'^(?:桃園市|本市|教育部)?1\d{2}年(?:度)?', prior))
                     and len(prior + line) <= 100):
                 line = prior + line
         candidates.append((index, line))

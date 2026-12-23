@@ -191,3 +191,47 @@ test('single named attachment uses its Chinese description and preserves docx ex
   data.text = '附件：如主旨（376439627X_1150006662_ATTACH1.docx）\n主旨：競賽';
   assert.equal(context.buildAttachmentFilename(data, '附件1', 0, {}), data.attachmentNames[0]);
 });
+
+function contentContext(extra = {}) {
+  const context = vm.createContext({ document: { body: { innerText: '' } }, window: { top: 1, self: 2 }, setTimeout, clearTimeout, ...extra });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/content.js'), 'utf8'), context);
+  return context;
+}
+
+test('long file names keep their extension', () => {
+  const { context } = setup();
+  for (const target of [context, contentContext()]) {
+    const name = target.sanitizeFilename(`${'長'.repeat(200)}.docx`);
+    assert.equal(name.length, 180);
+    assert.ok(name.endsWith('.docx'));
+    assert.equal(target.sanitizeFilename(' a:b.pdf '), 'a_b.pdf');
+  }
+});
+
+test('an opened viewer extends the attachment wait', async () => {
+  const { context, messages } = setup(async () => new Response('%PDF-1.7\nfixture\n%%EOF', { headers: { 'content-type': 'application/pdf' } }));
+  vm.runInContext(`chrome.tabs.remove = async () => {}; pendingViewerDownloads = [{sourceTabId: 3, writeBackToTabId: 3, sourceFrameId: 2, rawFilename: 'a.pdf', expiresAt: Date.now() + 30000}]`, context);
+  await context.handlePotentialViewerTab({ id: 10, openerTabId: 3, url: 'https://edms.tycg.gov.tw/FKEditor/Editor_LIB_Viewer_File?PathFile=x' });
+  assert.equal(messages[0][1].type, 'ATTACHMENT_CAPTURE_STARTED');
+  assert.equal(messages.at(-1)[1].type, 'ATTACHMENT_CAPTURE_DONE');
+
+  const page = contentContext();
+  const waiting = page.waitForAttachmentCapture('a.pdf', 20);
+  vm.runInContext(`attachmentWaiters.get('a.pdf').extend(5000)`, page);
+  await new Promise(resolve => setTimeout(resolve, 60));
+  page.resolveAttachmentWaiter({ ok: true, filename: 'a.pdf' });
+  assert.equal((await waiting).ok, true);
+  assert.equal((await page.waitForAttachmentCapture('b.pdf', 10)).ok, false);
+});
+
+test('an unreadable helper reply still answers the page', async () => {
+  const { context } = setup(async () => new Response('not json'));
+  assert.equal((await context.helperPing()).ok, false);
+  assert.equal((await context.helperWriteTextFile({})).ok, false);
+  assert.equal((await context.helperWriteBase64File({})).ok, false);
+});
+
+test('a page left open across an extension update asks for a refresh', async () => {
+  const page = contentContext({ chrome: { runtime: { sendMessage: async () => { throw new Error('Extension context invalidated.'); } } } });
+  await assert.rejects(page.sendMessage({}), /重新整理頁面/);
+});

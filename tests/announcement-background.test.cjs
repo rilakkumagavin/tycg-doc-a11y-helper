@@ -26,6 +26,9 @@ function createElement(tag, id = '') {
     async click() {
       for (const fn of listeners.get('click') || []) await fn();
     },
+    async dispatch(type) {
+      for (const fn of listeners.get(type) || []) await fn();
+    },
     replaceChildren(...items) {
       children.length = 0;
       children.push(...items);
@@ -33,6 +36,7 @@ function createElement(tag, id = '') {
     },
     append(...items) {
       children.push(...items);
+      for (const item of items) item.parentList = children;
     },
     querySelectorAll(selector) {
       if (selector === 'label') return children.filter(c => c.tagName === 'LABEL');
@@ -65,6 +69,8 @@ function createElement(tag, id = '') {
     setAttribute() {},
     remove() {
       this._removed = true;
+      const index = this.parentList ? this.parentList.indexOf(this) : -1;
+      if (index >= 0) this.parentList.splice(index, 1);
     }
   };
 }
@@ -124,7 +130,7 @@ function createHarness(options = {}) {
     ['login', 'button'], ['open', 'button'], ['inspect', 'button'], ['prepare', 'button'], ['fill', 'button'], ['publish', 'button'],
     ['remember-choices', 'input'], ['save-preset', 'button'], ['presets-list', 'div'],
     ['reload-attachments', 'button'], ['attachments-hint', 'p'], ['archive-files', 'fieldset'], ['manual-files', 'input'], ['manual-files-list', 'div'],
-    ['post-publish-actions', 'div'], ['post-publish-file', 'button'], ['post-publish-link', 'a']
+    ['post-publish-actions', 'div'], ['sync-update', 'button'], ['post-publish-file', 'button'], ['post-publish-link', 'a'], ['preview-box', 'div']
   ]) {
     elements.set(id, createElement(tag, id));
   }
@@ -269,14 +275,14 @@ function createHarness(options = {}) {
       createTextNode(text) { return { nodeType: 3, textContent: text }; }
     },
     chrome,
-    setTimeout,
+    setTimeout: options.fastTimers ? (fn, ms) => setTimeout(fn, ms / 100) : setTimeout,
     clearTimeout,
     setInterval,
     clearInterval,
     Promise
   });
 
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/announcement.js'), 'utf8'), context);
+  for (const file of ['title.js', 'announcement.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../src', file), 'utf8'), context);
 
   return {
     elements, stored, tabs, createdTabs, updatedTabs, removedTabs, fetchCalls, parentMessages, windowListeners,
@@ -418,7 +424,9 @@ test('remembers last choices, supports presets, uploads archive attachments, and
               folder: 'D:\\範例資料夾\\公文存檔\\1150909-研習_115001',
               files: [
                 { name: '115001_實施計畫.pdf', size: 2048, ext: '.pdf' },
-                { name: '115001_本文原檔.pdf', size: 1024, ext: '.pdf' }
+                { name: '115001_本文原檔.pdf', size: 1024, ext: '.pdf' },
+                { name: '研習公告_批核.pdf', size: 1024, ext: '.pdf' },
+                { name: '王小明_範例國小.pdf', size: 1024, ext: '.pdf' }
               ]
             };
           }
@@ -461,17 +469,18 @@ test('remembers last choices, supports presets, uploads archive attachments, and
         title: '研習公告',
         html: '<p>歡迎參加。</p>',
         documentNo: '115001',
+        mergedFilename: '王小明_範例國小.pdf',
         rootFolder: 'D:\\範例資料夾\\公文存檔',
         archiveFolder: 'D:\\範例資料夾\\公文存檔\\1150909-研習_115001'
       }
     }
   });
   await new Promise(resolve => setTimeout(resolve, 60));
-  // Only non-本文原檔 PDF should be pre-checked
+  // The incoming original and merged PDFs with 批核紀錄 must not be pre-checked
   const archiveLabels = h.elements.get('archive-files').querySelectorAll('label');
-  assert.equal(archiveLabels.length, 2);
+  assert.equal(archiveLabels.length, 4);
   assert.equal(archiveLabels[0].children[0].checked, true);
-  assert.equal(archiveLabels[1].children[0].checked, false);
+  for (const label of archiveLabels.slice(1)) assert.equal(label.children[0].checked, false);
 
   // Publish directly with attachment
   await h.elements.get('publish').click();
@@ -481,9 +490,168 @@ test('remembers last choices, supports presets, uploads archive attachments, and
   assert.equal(uploaded.length, 1);
   assert.equal(uploaded[0].name, '115001_實施計畫.pdf');
 
+  // Pressing publish again must not post a duplicate.
+  await h.elements.get('publish').click();
+  assert.equal(h.fetchCalls.filter(c => c.init?.method === 'POST' && c.url.startsWith(SITE)).length, 1);
+  assert.match(h.elements.get('status').textContent, /已經發佈過/);
+
   // Post-publish filing action is visible and messages parent
   assert.equal(h.elements.get('post-publish-actions').hidden, false);
+  assert.equal(h.elements.get('sync-update').hidden, false);
   await h.elements.get('post-publish-file').click();
   assert.equal(h.parentMessages.length, 1);
   assert.equal(h.parentMessages[0].type, 'ANNOUNCEMENT_POST_FILE');
+
+  // Edit directly in preview-box and sync-update published announcement
+  h.elements.get('preview-box').innerHTML = '<p>更新後的公告內容。</p>';
+  await h.elements.get('preview-box').dispatch('input');
+  assert.equal(h.elements.get('body').value, '<p>更新後的公告內容。</p>');
+  await h.elements.get('sync-update').click();
+  const editGet = h.fetchCalls.find(c => c.url.includes('op=school_content_edit') && c.url.includes('content_id=888'));
+  assert.ok(editGet, 'Expected GET on derived edit URL');
+  const postCalls = h.fetchCalls.filter(c => c.url === 'https://school.example.org/modules/school/index.php' && c.init?.method === 'POST');
+  assert.equal(postCalls.length, 2);
+  assert.equal(postCalls[1].init.body.get('content'), '<p>更新後的公告內容。</p>');
+  assert.match(h.elements.get('status').textContent, /一鍵同步更新至學校網站/);
+});
+
+function folderHarness(state) {
+  return createHarness({
+    embedded: true,
+    fastTimers: true,
+    storage: { announcementSite: SITE, announcementEntry: ENTRY },
+    permissionGranted: true,
+    async fetchHandler(url, init) {
+      const reply = data => ({ ok: true, status: 200, url, async json() { return data; } });
+      if (url.endsWith('/list-folder')) return reply({ ok: true, folder: 'D:\\公文\\測試', files: state.files });
+      if (url.endsWith('/read-file-base64')) {
+        const { filename } = JSON.parse(init.body);
+        return reply({ ok: true, name: filename, base64: Buffer.from(state.reports[filename] || 'file').toString('base64') });
+      }
+      return { ok: true, status: 200, url, async text() { return init?.method === 'POST' ? '<html><body>已儲存公告</body></html>' : '<form><input id="content_title"></form>'; } };
+    }
+  });
+}
+const sendToFrame = (h, data) => h.windowListeners.get('message')({ source: h.context.window.parent, origin: 'https://edms.tycg.gov.tw', data });
+const testDraft = { title: '測試公告', html: '<p>內容。</p>', documentNo: '115001', mergedFilename: '測試公告_批核.pdf', hasAttachments: true, rootFolder: 'D:\\公文', archiveFolder: 'D:\\公文\\測試' };
+const listed = h => Object.fromEntries(h.elements.get('archive-files').querySelectorAll('label').map(l => [l.children[0].value, l.children[0].checked]));
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function until(check) {
+  for (let i = 0; i < 200; i++) { if (check()) return; await pause(10); }
+  assert.fail('condition not reached: ' + check);
+}
+
+test('opening the announcement downloads missing attachments, then follows conversion and keeps choices', async () => {
+  const state = { files: [{ name: '測試公告_批核.pdf', size: 9, ext: '.pdf' }], reports: {} };
+  const h = folderHarness(state);
+  await pause(30);
+  sendToFrame(h, { type: 'ANNOUNCEMENT_DRAFT', draft: testDraft });
+  await until(() => h.parentMessages.length);
+  // A merged PDF alone does not count as downloaded attachments.
+  assert.equal(h.parentMessages[0].type, 'ANNOUNCEMENT_DOWNLOAD_ATTACHMENTS');
+  assert.equal(h.parentMessages[0].mode, 'all');
+  assert.equal(h.parentMessages[0].documentNo, '115001');
+
+  // Publishing meanwhile explains the wait instead of silently leaving attachments out.
+  await h.elements.get('publish').click();
+  assert.match(h.elements.get('status').textContent, /正在下載公文附件，還沒有發佈/);
+  assert.equal(h.fetchCalls.filter(c => c.init?.method === 'POST' && c.url.startsWith(SITE)).length, 0);
+  sendToFrame(h, { type: 'ANNOUNCEMENT_REOPENED', documentNo: '115001', rootFolder: 'D:\\公文', archiveFolder: 'D:\\公文\\測試' });
+  assert.equal(h.parentMessages.length, 1);
+
+  state.reports['附件1_轉檔結果.txt'] = '正在背景轉換，請稍候。';
+  state.files = [
+    { name: '附件1.docx', size: 50, ext: '.docx' }, { name: '附件1.odt', size: 40, ext: '.odt' },
+    { name: '附件1_轉檔結果.txt', size: 5, ext: '.txt' }, { name: '附件2.pdf', size: 30, ext: '.pdf' }
+  ];
+  sendToFrame(h, { type: 'ANNOUNCEMENT_DOWNLOAD_DONE', ok: true, text: '' });
+  await until(() => /還在轉成/.test(h.elements.get('attachments-hint').textContent));
+  assert.deepEqual(listed(h), { '附件1.docx': false, '附件1.odt': true, '附件2.pdf': true });
+  h.elements.get('archive-files').querySelectorAll('label')[1].children[0].checked = false;
+
+  // Conversion finishes and renames the group; the deselected ODT stays deselected.
+  state.reports['附件1_報名表_轉檔結果.txt'] = '已完成：附件1_報名表.odt\n已完成：附件1_報名表.pdf\n內容命名完成；請核對轉檔版面。';
+  state.files = [
+    { name: '附件1_報名表.docx', size: 50, ext: '.docx' }, { name: '附件1_報名表.odt', size: 40, ext: '.odt' },
+    { name: '附件1_報名表.pdf', size: 45, ext: '.pdf' }, { name: '附件1_報名表_轉檔結果.txt', size: 9, ext: '.txt' },
+    { name: '附件2.pdf', size: 30, ext: '.pdf' }
+  ];
+  await until(() => /已偵測到本次公文資料夾共 4 個附件/.test(h.elements.get('attachments-hint').textContent));
+  assert.deepEqual(listed(h), { '附件1_報名表.docx': false, '附件1_報名表.odt': false, '附件1_報名表.pdf': true, '附件2.pdf': true });
+  assert.equal(h.parentMessages.length, 1);
+});
+
+test('downloaded documents are not downloaded again and a failed download is reported', async () => {
+  const ready = folderHarness({ files: [{ name: '附件1.pdf', size: 9, ext: '.pdf' }], reports: {} });
+  await pause(30);
+  sendToFrame(ready, { type: 'ANNOUNCEMENT_DRAFT', draft: testDraft });
+  await until(() => listed(ready)['附件1.pdf']);
+  await pause(30);
+  assert.equal(ready.parentMessages.length, 0);
+
+  // Only the original is there: fetch just the attachments.
+  const partial = folderHarness({ files: [{ name: '115001_本文原檔.pdf', size: 9, ext: '.pdf' }], reports: {} });
+  await pause(30);
+  sendToFrame(partial, { type: 'ANNOUNCEMENT_DRAFT', draft: testDraft });
+  await until(() => partial.parentMessages.length);
+  assert.equal(partial.parentMessages[0].mode, 'attachments');
+  sendToFrame(partial, { type: 'ANNOUNCEMENT_DOWNLOAD_DONE', ok: false, text: '附件：0/1。失敗：附件1.pdf' });
+  await until(() => /失敗：附件1\.pdf/.test(partial.elements.get('attachments-hint').textContent));
+});
+
+test('titles drop the official-letter framing but keep the topic', () => {
+  const { tidyTitle } = createHarness().context;
+  for (const [subject, title] of [
+    ['有關本市辦理「數位工作坊」一案，詳如說明，請查照。', '本市辦理「數位工作坊」'],
+    ['有關學習平臺內容授權一案，請轉知所屬師生善加利用，詳如說明，請查照', '學習平臺內容授權'],
+    ['檢送本市「資訊教育競賽」實施計畫1份，請鼓勵所屬教師踴躍報名參加，請查照。', '本市「資訊教育競賽」實施計畫'],
+    ['檢送「申請實施計畫」暨相關附件各1份，請各校積極申請，請查照。', '「申請實施計畫」'],
+    ['轉知某大學辦理線上課程一案，敬請轉知所屬教師踴躍報名，請查照。', '轉知某大學辦理線上課程'],
+    ['函轉某部為加強網路安全一案，請查照。', '轉知某部為加強網路安全'],
+    ['轉知某大學辦理管理系統（MDM）教育訓練一案，請資訊組長踴躍報名參加，並准予出席人員公（差）假登記，請查照。', '轉知某大學辦理管理系統（MDM）教育訓練'],
+    ['115年度教師研習計畫', '115年度教師研習計畫'],
+    ['研習一案，請查照。', '研習一案，請查照。']
+  ]) assert.equal(tidyTitle(subject), title);
+});
+
+test('returning from the school login reads tags without pressing a button', async () => {
+  let loggedIn = false;
+  const h = createHarness({
+    embedded: true,
+    storage: { announcementSite: SITE, announcementEntry: ENTRY },
+    permissionGranted: true,
+    async fetchHandler(url) {
+      return { ok: true, status: 200, url: loggedIn ? url : 'https://sso.example.org/login', async text() { return loggedIn ? '<form><input id="content_title"></form>' : '<form></form>'; } };
+    }
+  });
+  await pause(60);
+  assert.match(h.elements.get('status').textContent, /回到這裡會自動讀取標籤/);
+  assert.equal(h.elements.get('tags').querySelectorAll('label').length, 0);
+  loggedIn = true;
+  h.windowListeners.get('focus')();
+  await until(() => h.elements.get('tags').querySelectorAll('label').length === 1);
+  const calls = h.fetchCalls.length;
+  // Once read, coming back again must not reset the user's ticks.
+  h.windowListeners.get('focus')();
+  await pause(30);
+  assert.equal(h.fetchCalls.length, calls);
+  assert.equal(h.createdTabs.length, 0);
+});
+
+test('an announcement that quotes a login notice is not mistaken for a rejected publish', () => {
+  const { context } = createHarness({ storage: { announcementSite: SITE, announcementEntry: ENTRY }, permissionGranted: true });
+  const own = { title: '報名須知', html: '<p>報名前請先登入系統。</p>' };
+  assert.equal(context.isRejectedBySchool('<h1>報名須知</h1><p>報名前請先登入系統。</p>', own), false);
+  assert.equal(context.isRejectedBySchool('<p>請先登入</p>', { title: '報名須知', html: '<p>內容</p>' }), true);
+  assert.equal(context.isRejectedBySchool('<h1>報名須知</h1><p>權限不足</p>', own), true);
+  assert.equal(context.isRejectedBySchool('<h1>報名須知</h1>', own), false);
+  assert.throws(() => context.isRejectedBySchool('<p>請先登入</p>', own), /不要直接重複發佈/);
+});
+
+test('sync update refuses an edit form that belongs to another announcement', async () => {
+  const { context, fetchCalls } = createHarness({ storage: { announcementSite: SITE, announcementEntry: ENTRY }, permissionGranted: true });
+  context.fetchAnnouncementForm = async url => ({ finalUrl: url.href, parsed: { snapshot: { title: '別人的公告' } } });
+  await assert.rejects(context.updatePublishedDirectly(`${SITE}/modules/school/index.php?op=school_content_edit&content_id=1`, new URL(ENTRY),
+    { title: '我的公告', html: '<p>內容</p>', tags: [], groups: [] }, [], '我的公告'), /別人的公告/);
+  assert.equal(fetchCalls.filter(call => call.init?.method === 'POST').length, 0);
 });

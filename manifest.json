@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "公文無障礙轉換與附件下載",
   "description": "擷取桃園市公文、產生公告 HTML 與下載附件，並填入學校網站公告的標題、內容、標籤與可讀群組。",
-  "version": "0.10.39",
+  "version": "0.10.48",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -22,12 +22,25 @@
     "https://edms.tycg.gov.tw/*"
   ],
   "optional_host_permissions": ["https://*/*"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
+  },
   "web_accessible_resources": [{
-    "resources": ["src/announcement.html", "src/announcement.js", "src/announcement-adapter.js", "src/options.css"],
+    "resources": [
+      "src/announcement.html",
+      "src/announcement.js",
+      "src/announcement-adapter.js",
+      "src/title.js",
+      "src/options.css",
+      "src/vendor/tesseract/tesseract.min.js",
+      "src/vendor/tesseract/worker.min.js",
+      "src/vendor/tesseract/tesseract-core-lstm.wasm.js",
+      "src/vendor/tesseract/chi_tra.traineddata.gz"
+    ],
     "matches": ["https://edms.tycg.gov.tw/*", "https://odis.tycg.gov.tw/*"]
   }],
   "background": {
-    "service_worker": "src/worker-0.10.39.js"
+    "service_worker": "src/worker-0.10.48.js"
   },
   "content_scripts": [
     {
@@ -45,7 +58,7 @@
       ],
       "js": [
         "src/attachment-title.js",
-        "src/calendar.js",
+        "src/title.js", "src/calendar.js",
         "src/content.js"
       ],
       "css": [

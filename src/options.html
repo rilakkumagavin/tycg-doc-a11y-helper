@@ -13,7 +13,7 @@
         下載子資料夾
         <input id="downloadFolder" name="downloadFolder" autocomplete="off" placeholder="公文無障礙">
       </label>
-      <p class="hint">瀏覽器外掛只能指定相對於預設下載資料夾的路徑，例如「公文無障礙/1150006642」。</p>
+      <p class="hint">瀏覽器外掛只能指定相對於預設下載資料夾的路徑，例如「公文無障礙/1150000001」。</p>
 
       <label>
         無障礙 HTML 檔名後綴
@@ -35,10 +35,25 @@
         每次下載時詢問存檔位置
       </label>
 
+      <label>
+        一鍵簽辦：決行層級
+        <select id="filingLevel" name="filingLevel">
+          <option value="1">第一層決行</option>
+          <option value="2" selected>第二層決行</option>
+          <option value="3">第三層決行</option>
+          <option value="4">第四層決行</option>
+        </select>
+      </label>
+
+      <label>
+        一鍵簽辦：案次號
+        <input id="filingCaseNo" name="filingCaseNo" autocomplete="off" inputmode="numeric" pattern="[0-9]{1,6}" title="請輸入 1 到 6 位數字" placeholder="1">
+      </label>
+
       <fieldset id="panel-visibility">
         <legend>公文助手面板顯示</legend>
         <label class="checkbox"><input name="schoolSite" type="checkbox" checked>公告到學校網站</label>
-        <label class="checkbox"><input name="leavePdf" type="checkbox" checked>公假合併 PDF（本文＋批核紀錄）</label>
+        <label class="checkbox"><input name="leavePdf" type="checkbox" checked>合併本文與批核紀錄</label>
         <label class="checkbox"><input name="html" type="checkbox" checked>產生公告 HTML</label>
         <label class="checkbox"><input name="monica" type="checkbox" checked>開 Monica 處理</label>
       </fieldset>
