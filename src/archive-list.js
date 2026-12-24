@@ -27,6 +27,7 @@
   const controls = new Map();
   let token;
   let busy = false;
+  let remoteBusy = false;
   let reviewed = [];
   let confirmedIds;
   const reviewSelection = new Set();
@@ -52,9 +53,10 @@
   }
 
   function refresh() {
-    start.disabled = busy || Boolean(token) || !selected().length;
-    controls.forEach(input => { input.disabled = busy || Boolean(token); });
-    if (!busy && !token) status.textContent = selected().length ? `已勾選 ${selected().length} 件` : '請勾選要核對的存查公文';
+    const locked = busy || remoteBusy || Boolean(token);
+    start.disabled = locked || !selected().length;
+    controls.forEach(input => { input.disabled = locked; });
+    if (!locked) status.textContent = selected().length ? `已勾選 ${selected().length} 件` : '請勾選要核對的存查公文';
   }
 
   function render(result) {
@@ -106,7 +108,7 @@
     }
     review.append(rows);
     if (result.busy) {
-      status.textContent = '批次處理中…';
+      status.textContent = result.progress || '批次處理中…';
       return;
     }
     if (result.pending) {
@@ -138,8 +140,10 @@
       const result = await request({ type: `ARCHIVE_BATCH_${action}`, token, ...data }, attempt);
       if (!result) {
         const saved = await request({ type: 'ARCHIVE_BATCH_STATUS' });
-        if (saved?.token) {
-          render(saved);
+        if (saved?.token || saved?.busy) {
+          remoteBusy = Boolean(saved.busy);
+          if (saved.token) render(saved);
+          else status.textContent = saved.progress || '批次處理中…';
           if (saved.busy) setTimeout(restore, 750);
           return;
         }
@@ -183,7 +187,13 @@
       port.onDisconnect.addListener(() => finish(null, chrome.runtime.lastError || new Error('Port closed')));
       port.onMessage.addListener(reply => {
         if (finished) return;
-        if (attempt.dispatched) return finish(reply);
+        if (attempt.dispatched) {
+          if (reply?.progress) {
+            status.textContent = reply.progress;
+            return;
+          }
+          return finish(reply);
+        }
         if (!reply?.ready) return finish(null, new Error('Missing handshake'));
         clearTimeout(timer);
         attempt.dispatched = true;
@@ -214,7 +224,15 @@
   async function restore(retries = 4) {
     const result = await request({ type: 'ARCHIVE_BATCH_STATUS' });
     if (busy) return;
+    remoteBusy = Boolean(result?.busy);
+    if (result?.busy && !result.token) {
+      refresh();
+      status.textContent = result.progress || '批次處理中…';
+      setTimeout(() => restore(retries), 750);
+      return;
+    }
     if (!result?.token) {
+      refresh();
       if (retries > 0) setTimeout(() => restore(retries - 1), 750);
       return;
     }

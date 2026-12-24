@@ -31,12 +31,16 @@ async function prepareArchiveRecord(listTab, listFrame, item) {
     const [state] = await runArchivePage(tab.id, 'editor-state', {}, 0);
     return [tab.id, state];
   })));
-  const [opened] = await runArchivePage(listTab, 'open-row', item, listFrame);
+  let [opened] = await runArchivePage(listTab, 'open-row', item, listFrame);
+  if (!opened) {
+    const refreshedList = await waitForArchive(() => findArchiveList(listTab), 5000);
+    if (refreshedList) [opened] = await runArchivePage(listTab, 'open-row', item, refreshedList.frameId);
+  }
   if (!opened?.result.clicked) return { ...item, reason: '清單已變動，或找不到綠箭頭' };
   const notice = await waitForArchive(async () => {
     const frames = await runArchivePage(listTab, 'find-notice', item);
     return frames.length === 1 && frames[0];
-  }, 5000);
+  }, 8000);
   if (!notice) return { ...item, reason: '無法核對系統的存查歸檔提示' };
   const [confirmed] = await runArchivePage(listTab, 'open-notice', item, notice.frameId);
   if (!confirmed?.result.clicked) return { ...item, reason: '無法開啟歸檔編輯頁' };
@@ -56,7 +60,7 @@ async function prepareArchiveRecord(listTab, listFrame, item) {
     if (fresh.length !== 1) return null;
     loadingEditor = fresh[0];
     return loadingEditor.result.ready && loadingEditor;
-  });
+  }, 15000);
   const preview = editor || loadingEditor;
   if (!preview) return { ...item, reason: '無法開啟對應文號的歸檔視窗' };
   return { ...item, editorTab: preview.tabId, editorFrame: preview.frameId, previewDocument: preview.documentId,
@@ -145,12 +149,22 @@ async function archiveRecordRemoved(listTab, item) {
     findArchiveList(listTab),
     chrome.tabs.get(item.editorTab).catch(() => null)
   ]);
-  if (editor || !list || list.result.view !== item.listView) return false;
-  const documents = new Set(list.result.records.map(row => row.id));
+  if (!list) return false;
+  if (editor) {
+    if (editor.status === 'loading') return false;
+    const [state] = await runArchivePage(item.editorTab, 'editor-state', {}, item.editorFrame);
+    const openDoc = state?.result?.documentNo;
+    if (openDoc === item.id) return false;
+    if (!openDoc && (!editor.url || /\/DocEditorHome/i.test(editor.url))) return false;
+  }
+  const records = list.result.records || [];
+  if (!item.neighborIds.length && records.length === 0) return true;
+  if (list.result.view !== item.listView) return false;
+  const documents = new Set(records.map(row => row.id));
   return !documents.has(item.id) && (!item.neighborIds.length || item.neighborIds.some(id => documents.has(id)));
 }
 
-async function processArchiveBatch(message, sender) {
+async function processArchiveBatch(message, sender, onProgress = () => {}) {
   const listTab = sender.tab.id;
   const listFrame = sender.frameId;
   const key = archiveSessionKey(listTab);
@@ -158,8 +172,11 @@ async function processArchiveBatch(message, sender) {
   if (message.type === 'ARCHIVE_BATCH_STATUS') {
     const batch = (await storage.get(key))[key];
     if (!batch || Date.now() >= batch.expires) return {};
+    if (batch.reviewing) {
+      return activeArchiveJobs.has(listTab) ? { busy: true, progress: batch.progress } : {};
+    }
     return { token: batch.token, reviewed: batch.reviewed, results: batch.results, confirmedIds: batch.confirmedIds,
-      complete: batch.complete, busy: activeArchiveJobs.has(listTab),
+      complete: batch.complete, busy: activeArchiveJobs.has(listTab), progress: batch.progress,
       canContinue: batch.confirmed && !batch.complete && (!batch.pending || batch.pending.transferRequested),
       pending: batch.pending && { id: batch.pending.id, reason: batch.pendingReason || '請先確認公文系統的結果。' } };
   }
@@ -172,15 +189,25 @@ async function processArchiveBatch(message, sender) {
       const selected = new Set(Array.isArray(message.ids) ? message.ids : []);
       const rows = source.result.filter(item => selected.has(item.id) && item.eligible);
       if (!rows.length) return { error: '清單已變動，請重新整理後勾選要核對的存查公文。' };
-      await storage.remove(key);
+      await storage.set({ [key]: { reviewing: true, progress: `正在核對決行意見（0/${rows.length}）…`, expires: Date.now() + 15 * 60 * 1000 } });
       const reviewed = [];
       const eligible = [];
-      for (const item of rows) {
-        const preview = await prepareArchiveRecord(listTab, listFrame, item);
+      let currentFrame = listFrame;
+      for (let i = 0; i < rows.length; i++) {
+        const item = rows[i];
+        const progress = `正在核對決行意見（${i + 1}/${rows.length}）：${item.id}…`;
+        onProgress(progress);
+        await storage.set({ [key]: { reviewing: true, progress, expires: Date.now() + 15 * 60 * 1000 } });
+        const preview = await prepareArchiveRecord(listTab, currentFrame, item);
         await closeArchivePreview(listTab, preview);
         const { editorTab, editorFrame, previewDocument, ...result } = preview;
         reviewed.push(result);
         if (editorTab != null && !result.reason) eligible.push(result);
+        if (i + 1 < rows.length) {
+          await new Promise(resolve => setTimeout(resolve, 200));
+          const latestList = await findArchiveList(listTab);
+          if (latestList) currentFrame = latestList.frameId;
+        }
       }
       const token = crypto.randomUUID();
       await storage.set({ [key]: { token, expires: Date.now() + 15 * 60 * 1000, eligible,
@@ -221,6 +248,8 @@ async function processArchiveBatch(message, sender) {
     while (batch.next < batch.eligible.length) {
       const item = batch.eligible[batch.next++];
       batch.pending = item;
+      batch.progress = `正在送歸檔（${batch.next}/${batch.eligible.length}）：${item.id}…`;
+      onProgress(batch.progress);
       // Record the attempt before touching the official transfer controls.
       await storage.set({ [key]: batch });
       const result = await sendArchiveRecord(listTab, item, () => storage.set({ [key]: batch }));
@@ -234,6 +263,7 @@ async function processArchiveBatch(message, sender) {
       await storage.set({ [key]: batch });
     }
     batch.complete = true;
+    batch.progress = undefined;
     await storage.set({ [key]: batch });
     return { results, complete: true, confirmedIds: batch.confirmedIds };
   } finally {
@@ -241,7 +271,7 @@ async function processArchiveBatch(message, sender) {
   }
 }
 
-function dispatchArchive(message, sender, respond) {
+function dispatchArchive(message, sender, respond, onProgress) {
   if (!['ARCHIVE_BATCH_REVIEW', 'ARCHIVE_BATCH_SEND', 'ARCHIVE_BATCH_CANCEL', 'ARCHIVE_BATCH_RESUME', 'ARCHIVE_BATCH_STATUS'].includes(message?.type)) return false;
   if (sender?.tab?.id == null || !/^https:\/\/odis\.tycg\.gov\.tw\/USER\/USER_LIST_WORK_Commit\.aspx(?:[?#]|$)/i.test(sender.url || '')) {
     respond({ error: 'A04 無法驗證來源，請從「決行公文」清單重新操作。' });
@@ -251,7 +281,7 @@ function dispatchArchive(message, sender, respond) {
     respond({ error: 'A05 瀏覽器未提供批次暫存功能，請檢查瀏覽器版本與擴充功能權限。' });
     return false;
   }
-  processArchiveBatch(message, sender).then(respond, () => respond({ error: '批次處理中斷。請先在公文系統核對目前狀態。' }));
+  processArchiveBatch(message, sender, onProgress).then(respond, () => respond({ error: '批次處理中斷。請先在公文系統核對目前狀態。' }));
   return true;
 }
 
@@ -262,6 +292,8 @@ chrome.runtime.onConnect?.addListener(port => {
     port.onMessage.removeListener(receive);
     dispatchArchive(message, port.sender, result => {
       try { port.postMessage(result); } catch { /* list reloaded */ }
+    }, progress => {
+      try { port.postMessage({ progress }); } catch { /* list reloaded */ }
     });
   };
   port.onMessage.addListener(receive);

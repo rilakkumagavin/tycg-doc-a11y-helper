@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "公文無障礙轉換與附件下載",
   "description": "擷取桃園市公文、產生公告 HTML 與下載附件，並填入學校網站公告的標題、內容、標籤與可讀群組。",
-  "version": "0.10.48",
+  "version": "0.10.49",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -40,7 +40,7 @@
     "matches": ["https://edms.tycg.gov.tw/*", "https://odis.tycg.gov.tw/*"]
   }],
   "background": {
-    "service_worker": "src/worker-0.10.48.js"
+    "service_worker": "src/worker-0.10.49.js"
   },
   "content_scripts": [
     {

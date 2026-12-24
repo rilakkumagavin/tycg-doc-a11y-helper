@@ -1,6 +1,6 @@
 const PANEL_ID = "tycg-accessibility-panel";
 const STATUS_ID = "tycg-accessibility-status";
-const EXTENSION_VERSION = "0.10.48";
+const EXTENSION_VERSION = "0.10.49";
 const STALE_PAGE_TEXT = "公文助手已更新，這個頁面仍在使用舊版。請先儲存尚未存檔的便簽，再按 F5 重新整理頁面。";
 const LOADED_EXTENSION_ID = typeof chrome === "undefined" ? undefined : chrome.runtime?.id;
 const DEFAULT_PROPOSAL_PHRASES = ['校內公告後文存。','公告周知後文存。','轉知所屬教師參酌辦理。','請相關處室依權責辦理。','依來文說明辦理。','擬予備查。','陳核後文存。'];

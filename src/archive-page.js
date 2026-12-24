@@ -16,11 +16,22 @@ function archivePageAction(action, item = {}) {
 
   if (odis && path === '/user/user_list_work_commit.aspx') {
     const grid = document.querySelector('#FKI_GRID1');
-    if (!grid?.rows) return null;
+    const pageSize = document.querySelector('#PAGE_HEAD1_ddlPAGE_COUNT')?.value;
+    if (!grid?.rows) {
+      if (action === 'list-state' && /查無資料|無符合|目前無/.test(clean(document.body?.innerText))) {
+        return { records: [], view: `/${pageSize || ''}`, empty: true };
+      }
+      return null;
+    }
     const headers = ['公文文號', '主旨', '決行日期', '結案方式', '決行長官'];
     const rows = [...grid.rows];
     const header = rows.find(row => headers.every(name => [...row.cells].some(cell => label(cell) === name)));
-    if (!header) return null;
+    if (!header) {
+      if (action === 'list-state' && (rows.length <= 2 || /查無資料|無符合|目前無/.test(label(grid)))) {
+        return { records: [], view: `/${pageSize || ''}`, empty: true };
+      }
+      return null;
+    }
     const columns = headers.map(name => [...header.cells].findIndex(cell => label(cell) === name));
     const records = rows.flatMap(row => {
       const [id, subject, date, status, actor] = columns.map(index => label(row.cells[index]));
@@ -32,9 +43,27 @@ function archivePageAction(action, item = {}) {
     if (action === 'rows' || action === 'list-state') {
       const data = records.map(({next, ...record}) => record);
       if (action === 'rows') return data;
-      const page = rows.map(label).find(text => /^Page\s+\d+$/i.test(text));
-      const pageSize = document.querySelector('#PAGE_HEAD1_ddlPAGE_COUNT')?.value;
-      return { records: data, view: `${page || ''}/${pageSize || ''}` };
+      // Extract current page number consistently whether 1 page ("Page 1") or 2+ pages ("Page 1 2").
+      let pageNo = '';
+      const pagerRow = rows.find(row => /^Page\b/i.test(label(row)));
+      if (pagerRow) {
+        const currentEl = [...pagerRow.querySelectorAll('span, b, strong, font, td')]
+          .find(el => /^\d+$/.test(label(el)) && !el.querySelector?.('a') && !el.closest?.('a'));
+        if (currentEl) {
+          pageNo = label(currentEl);
+        } else {
+          const linkNums = new Set([...pagerRow.querySelectorAll('a')].map(label).filter(t => /^\d+$/.test(t)));
+          const allNums = (label(pagerRow).replace(/^Page\b/i, '').match(/\b\d+\b/g) || []);
+          const nonLink = allNums.filter(n => !linkNums.has(n));
+          pageNo = nonLink.length === 1 ? nonLink[0] : (allNums[0] || '');
+        }
+      }
+      if (!pageNo) {
+        const pos = clean(document.body?.innerText).match(/目前資料位置\s*(\d+)\s*\//);
+        if (pos) pageNo = pos[1];
+      }
+      const page = pageNo ? `Page ${pageNo}` : '';
+      return { records: data, view: `${page}/${pageSize || ''}` };
     }
     if (action === 'open-row') {
       const matches = records.filter(record => record.id === item.id);
@@ -68,11 +97,19 @@ function archivePageAction(action, item = {}) {
     // A deputy signs as 教務主任甲(代理：校長乙), while the list names 乙, whose authority was used.
     const compact = node => String(node?.textContent ?? '').replace(/\s+/g, '');
     const deputyOf = name => name.match(/^[^()（）]+[(（]代理[:：]([^()（）]+)[)）]$/)?.[1];
+    const normDate = value => {
+      const m = clean(value).match(/^(\d{2,3})\/(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2})(?::\d{2})?$/);
+      return m ? `${Number(m[1])}/${Number(m[2])}/${Number(m[3])} ${Number(m[4])}:${m[5]}` : clean(value);
+    };
+    const targetDate = normDate(item.date);
+    const targetActor = String(item.actor || '').replace(/\s+/g, '');
     const branches = [...(tree?.querySelectorAll('li') || [])].filter(branch => {
       const signer = compact(branch.querySelector(':scope > div .rtText'));
-      const actor = deputyOf(signer) || signer;
+      const baseSigner = signer.replace(/[(（](?:代為|代)?決行?[)）]$/, '');
+      const actor = (deputyOf(baseSigner) || baseSigner).replace(/[(（](?:代為|代)?決行?[)）]$/, '');
       const details = [...branch.querySelectorAll(':scope > ul > li > div .rtText')].map(label);
-      return Boolean(item.actor) && actor.endsWith(item.actor.replace(/\s+/g, '')) && details.includes(item.date);
+      return Boolean(targetActor) && actor.endsWith(targetActor) &&
+        details.some(d => d === item.date || normDate(d) === targetDate);
     });
     if (!tree?.querySelector('li')) return { documentNo, ready: false };
     const details = branches.length === 1
